@@ -1,9 +1,27 @@
 import http.server
 import socketserver
 import os
+import json
+import urllib.parse
+import urllib.request
+import time
 
-PORT = 8080
+PORT = int(os.environ.get("PORT", 8080))
 Directory = "."
+DB_FILE = "database.json"
+
+def load_database():
+    if os.path.exists(DB_FILE):
+        try:
+            with open(DB_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except:
+            return {"users": [], "online_ips": {}}
+    return {"users": [], "online_ips": {}}
+
+def save_database(data):
+    with open(DB_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=4)
 
 # ==================== 1. INDEX.HTML ====================
 index_content = """<!DOCTYPE html>
@@ -31,6 +49,15 @@ index_content = """<!DOCTYPE html>
     </style>
 </head>
 <body class="text-white min-h-screen flex items-center justify-center p-4 relative overflow-x-hidden">
+    <div id="vpn-block-screen" class="fixed inset-0 z-50 bg-black/95 flex flex-col items-center justify-center p-6 text-center hidden">
+        <div class="glass-panel p-8 rounded-3xl max-w-md w-full border border-red-500/50 space-y-4">
+            <div class="text-4xl">🚨</div>
+            <h2 class="text-2xl font-extrabold text-red-400">ตรวจพบการใช้งาน VPN / Proxy</h2>
+            <p class="text-xs text-gray-300">ระบบรักษาความปลอดภัยไม่อนุญาตให้เข้าใช้งานเว็บไซต์ผ่านเครือข่าย VPN กรุณาปิดการใช้งาน VPN แล้วรีเฟรชหน้าใหม่อีกครั้ง</p>
+            <button onclick="location.reload()" class="w-full bg-red-600 hover:bg-red-500 text-white font-bold py-3 rounded-xl text-xs transition">🔄 ตรวจสอบใหม่อีกครั้ง</button>
+        </div>
+    </div>
+
     <div id="main-card-container" class="relative z-10 w-full max-w-md p-6 md:p-8 rounded-3xl glass-panel neon-glow-card">
         <div id="form-register" class="block">
             <div class="text-center mb-5">
@@ -79,20 +106,46 @@ index_content = """<!DOCTYPE html>
         </div>
     </div>
 
-    <!-- โหลดเข้าสู่ระบบ 10 วินาที -->
+    <!-- MODAL: เลือกภาษาสำหรับสมาชิกใหม่ -->
+    <div id="welcome-lang-modal" class="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4 hidden">
+        <div class="glass-panel p-6 rounded-3xl w-full max-w-sm text-center space-y-4 border border-pink-500/60">
+            <div class="text-3xl">🌐</div>
+            <h3 class="font-extrabold text-pink-300 text-base">กรุณาเลือกภาษาที่คุณต้องการใช้งาน</h3>
+            <p class="text-[11px] text-gray-300">Please select your preferred language / 使用する言語を選択してください</p>
+            <div class="space-y-2 pt-2">
+                <button onclick="setNewUserLanguage('th')" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2.5 rounded-xl text-xs transition">🇹🇭 ภาษาไทย (Thai)</button>
+                <button onclick="setNewUserLanguage('en')" class="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-2.5 rounded-xl text-xs transition">🇬🇧 English</button>
+                <button onclick="setNewUserLanguage('jp')" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 rounded-xl text-xs transition">🇯🇵 日本語 (Japanese)</button>
+            </div>
+        </div>
+    </div>
+
     <div id="success-overlay" class="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center hidden opacity-0 transition-opacity duration-700">
         <img src="https://static.zerochan.net/Chou.Kaguya-hime.full.4658215.jpg" class="absolute inset-0 w-full h-full object-cover hidden md:block" alt="Desktop">
         <img src="https://static.zerochan.net/Chou.Kaguya-hime.full.4655768.jpg" class="absolute inset-0 w-full h-full object-cover block md:hidden" alt="Mobile">
         <div class="absolute inset-0 bg-black/70"></div>
         <div class="absolute top-10 z-20 text-center px-4">
             <h2 id="welcome-user-text" class="text-2xl font-extrabold neon-text">ยินดีต้อนรับ</h2>
-            <p class="text-xs text-pink-300 mt-2">กำลังโหลดเข้าสู่หน้าหลัก (<span id="countdown-timer">10</span> วินาที)...</p>
+            <p class="text-xs text-pink-300 mt-2">กำลังโหลดเข้าสู่หน้าหลัก (<span id="countdown-timer">3</span> วินาที)...</p>
         </div>
     </div>
 
     <script>
         const defaultAvatar = 'https://s1.zerochan.net/Chou.Kaguya-hime.600.4652963.jpg';
         document.getElementById('profile-preview').src = defaultAvatar;
+
+        async function checkVPN() {
+            try {
+                let res = await fetch('https://ipapi.co/json/');
+                let data = await res.json();
+                if (data.org && (data.org.toLowerCase().includes('vpn') || data.org.toLowerCase().includes('proxy') || data.org.toLowerCase().includes('hosting'))) {
+                    document.getElementById('vpn-block-screen').classList.remove('hidden');
+                }
+            } catch (err) {
+                console.log("VPN Check skipped");
+            }
+        }
+        checkVPN();
 
         function switchForm(type) {
             if (type === 'login') {
@@ -103,61 +156,78 @@ index_content = """<!DOCTYPE html>
                 document.getElementById('form-register').classList.remove('hidden');
             }
         }
-        function handleRegister(e) {
+
+        let pendingRegisteredUser = null;
+
+        async function handleRegister(e) {
             e.preventDefault();
             const username = document.getElementById('reg-username').value;
             const email = document.getElementById('reg-email').value;
             const pass = document.getElementById('reg-password').value;
-            let users = JSON.parse(localStorage.getItem('portal_users')) || [];
-            if (users.find(u => u.email === email)) { alert('⚠️ อีเมลนี้ถูกใช้แล้ว'); return; }
             
-            const nowStr = new Date().toLocaleString('th-TH', { dateStyle: 'full', timeStyle: 'medium' });
-            const newUser = { 
-                username, 
-                email, 
-                pass, 
-                avatar: defaultAvatar, 
-                score: 0, 
-                sessionStart: Date.now(), 
-                totalPlaytimeSec: 0, 
-                checkinDay: 1, 
-                lastCheckinTime: 0,
-                createdAt: nowStr,
-                answeredQuestions: [],
-                lastQuizDate: ""
-            };
-            users.push(newUser);
-            localStorage.setItem('portal_users', JSON.stringify(users));
-            localStorage.setItem('current_logged_user', JSON.stringify(newUser));
-            triggerSuccess(newUser.username, newUser.avatar);
+            const response = await fetch('/api/register', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, email, pass, avatar: defaultAvatar })
+            });
+            const result = await response.json();
+            if(!result.success) {
+                alert('⚠️ ' + result.message);
+                return;
+            }
+            pendingRegisteredUser = result.user;
+            // เปิด Modal เลือกภาษาสำหรับสมาชิกใหม่ทันที
+            document.getElementById('welcome-lang-modal').classList.remove('hidden');
         }
-        function handleLoginSubmit(e) {
+
+        function setNewUserLanguage(lang) {
+            if(pendingRegisteredUser) {
+                pendingRegisteredUser.language = lang;
+                localStorage.setItem('current_logged_user', JSON.stringify(pendingRegisteredUser));
+                // อัปเดตข้อมูลภาษาลง Database ทันที
+                fetch('/api/update', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(pendingRegisteredUser)
+                });
+                document.getElementById('welcome-lang-modal').classList.add('hidden');
+                triggerSuccess(pendingRegisteredUser.username);
+            }
+        }
+
+        async function handleLoginSubmit(e) {
             e.preventDefault();
             const email = document.getElementById('login-email').value;
             const pass = document.getElementById('login-password').value;
-            let users = JSON.parse(localStorage.getItem('portal_users')) || [];
-            const user = users.find(u => u.email === email && u.pass === pass);
-            if (!user) { alert('⚠️ อีเมลหรือรหัสผ่านไม่ถูกต้อง'); return; }
-            if (user.score === undefined) user.score = 0;
-            if (!user.createdAt) user.createdAt = new Date().toLocaleString('th-TH');
-            if (!user.answeredQuestions) user.answeredQuestions = [];
-            user.sessionStart = Date.now();
-            localStorage.setItem('current_logged_user', JSON.stringify(user));
-            triggerSuccess(user.username, user.avatar);
+            
+            const response = await fetch('/api/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, pass })
+            });
+            const result = await response.json();
+            if(!result.success) {
+                alert('⚠️ ' + result.message);
+                return;
+            }
+            if(!result.user.language) result.user.language = 'th';
+            localStorage.setItem('current_logged_user', JSON.stringify(result.user));
+            triggerSuccess(result.user.username);
         }
-        function triggerSuccess(name, avatar) {
+
+        function triggerSuccess(name) {
             document.getElementById('main-card-container').style.display = 'none';
             const overlay = document.getElementById('success-overlay');
             overlay.classList.remove('hidden');
             setTimeout(() => overlay.classList.remove('opacity-0'), 50);
             document.getElementById('welcome-user-text').innerText = `ยินดีต้อนรับ, @${name}!`;
-            let timeLeft = 10;
+            let timeLeft = 3;
             const timer = setInterval(() => {
                 timeLeft--;
                 document.getElementById('countdown-timer').innerText = timeLeft;
                 if (timeLeft <= 0) clearInterval(timer);
             }, 1000);
-            setTimeout(() => { window.location.href = 'main.html'; }, 10000);
+            setTimeout(() => { window.location.href = 'main.html'; }, 3000);
         }
     </script>
 </body>
@@ -181,8 +251,21 @@ main_content = """<!DOCTYPE html>
         .neon-text { text-shadow: 0 0 12px rgba(236, 72, 153, 0.9); }
         .glass-panel { background: rgba(10, 5, 22, 0.90); backdrop-filter: blur(20px); border: 1px solid rgba(236, 72, 153, 0.4); }
         body {
+            background-image: url('https://static.zerochan.net/Chou.Kaguya-hime.full.4658215.jpg');
             background-size: cover; background-position: center; background-repeat: no-repeat; background-attachment: fixed;
             transition: background-image 0.6s ease-in-out;
+        }
+        @keyframes rainbow-text {
+            0% { color: #ff0000; text-shadow: 0 0 10px #ff0000; }
+            16% { color: #ff7f00; text-shadow: 0 0 10px #ff7f00; }
+            33% { color: #ffff00; text-shadow: 0 0 10px #ffff00; }
+            50% { color: #00ff00; text-shadow: 0 0 10px #00ff00; }
+            66% { color: #0000ff; text-shadow: 0 0 10px #0000ff; }
+            83% { color: #4b0082; text-shadow: 0 0 10px #4b0082; }
+            100% { color: #8b00ff; text-shadow: 0 0 10px #8b00ff; }
+        }
+        .rainbow-animation {
+            animation: rainbow-text 3s infinite;
         }
     </style>
 </head>
@@ -199,11 +282,11 @@ main_content = """<!DOCTYPE html>
                 <span class="text-[11px] text-pink-300 bg-pink-500/20 px-3 py-0.5 rounded-full uppercase mt-1 mb-3">ZENOPHONE VIP</span>
                 <div class="grid grid-cols-2 gap-2 w-full pt-3 border-t border-pink-500/30 text-center">
                     <div class="bg-black/40 p-2 rounded-xl">
-                        <div class="text-[10px] text-gray-400">แต้มสะสม</div>
+                        <div class="text-[10px] text-gray-400" data-i18n="score_label">แต้มสะสม</div>
                         <div id="profile-score" class="text-base font-bold text-pink-300">0 PTS</div>
                     </div>
                     <div class="bg-black/40 p-2 rounded-xl">
-                        <div class="text-[10px] text-gray-400">เวลาเล่น</div>
+                        <div class="text-[10px] text-gray-400" data-i18n="playtime_label">เวลาเล่น</div>
                         <div id="profile-playtime" class="text-base font-bold text-purple-300">0 นาที</div>
                     </div>
                 </div>
@@ -211,24 +294,24 @@ main_content = """<!DOCTYPE html>
 
             <nav class="glass-panel p-3 rounded-3xl neon-glow-card flex flex-col space-y-2">
                 <button onclick="switchTab('home')" id="btn-tab-home" class="nav-btn w-full flex items-center space-x-3 px-4 py-3 rounded-2xl text-sm font-semibold transition bg-pink-600/30 border border-pink-500/60 text-pink-200">
-                    <span>🏠</span><span>หน้าหลัก (Dashboard)</span>
+                    <span>🏠</span><span data-i18n="menu_home">หน้าหลัก (Dashboard)</span>
                 </button>
                 <button onclick="switchTab('activities')" id="btn-tab-activities" class="nav-btn w-full flex items-center space-x-3 px-4 py-3 rounded-2xl text-sm font-semibold transition hover:bg-white/10 text-gray-300">
-                    <span>🎯</span><span>กิจกรรมทั้งหมด</span>
+                    <span>🎯</span><span data-i18n="menu_activities">กิจกรรมทั้งหมด</span>
                 </button>
                 <button onclick="switchTab('support')" id="btn-tab-support" class="nav-btn w-full flex items-center space-x-3 px-4 py-3 rounded-2xl text-sm font-semibold transition hover:bg-white/10 text-gray-300">
-                    <span>💖</span><span>สนับสนุนเรา</span>
+                    <span>💖</span><span data-i18n="menu_support">สนับสนุนเรา</span>
                 </button>
                 <button onclick="switchTab('stats')" id="btn-tab-stats" class="nav-btn w-full flex items-center space-x-3 px-4 py-3 rounded-2xl text-sm font-semibold transition hover:bg-white/10 text-gray-300">
-                    <span>📊</span><span>สถิติแต้ม</span>
+                    <span>📊</span><span data-i18n="menu_stats">สถิติแต้ม</span>
                 </button>
                 <button onclick="switchTab('redeem')" id="btn-tab-redeem" class="nav-btn w-full flex items-center space-x-3 px-4 py-3 rounded-2xl text-sm font-semibold transition hover:bg-white/10 text-gray-300">
-                    <span>🎁</span><span>รับแลกรางวัล</span>
+                    <span>🎁</span><span data-i18n="menu_redeem">รับแลกรางวัล</span>
                 </button>
                 <button onclick="switchTab('settings')" id="btn-tab-settings" class="nav-btn w-full flex items-center space-x-3 px-4 py-3 rounded-2xl text-sm font-semibold transition hover:bg-white/10 text-gray-300">
-                    <span>⚙️</span><span>ตั้งค่าโปรไฟล์</span>
+                    <span>⚙️</span><span data-i18n="menu_settings">ตั้งค่าโปรไฟล์</span>
                 </button>
-                <button onclick="logout()" class="w-full bg-red-500/20 text-red-300 py-2.5 rounded-2xl text-xs font-semibold transition">🚪 ออกจากระบบ</button>
+                <button onclick="logout()" class="w-full bg-red-500/20 text-red-300 py-2.5 rounded-2xl text-xs font-semibold transition" data-i18n="menu_logout">🚪 ออกจากระบบ</button>
             </nav>
         </aside>
 
@@ -236,36 +319,53 @@ main_content = """<!DOCTYPE html>
         <main class="flex-grow">
             <!-- TAB 1 -->
             <div id="tab-home" class="tab-content block space-y-6">
-                <div class="glass-panel p-6 md:p-8 rounded-3xl neon-glow-card">
-                    <h1 class="text-2xl md:text-4xl font-extrabold neon-text mb-3">ยินดีต้อนรับสู่ ZENOPHONE × RX Script</h1>
-                    <p class="text-gray-300 text-sm">เลือกทำภารกิจ เช็คอินรายวัน 120 ด่าน, ตอบคำถามสุดปั่น (200 ข้อ/วัน), ค้นหาของ, มินิเกมสุ่มของ และเมนูสนับสนุนเรา!</p>
+                <div class="glass-panel p-6 md:p-8 rounded-3xl neon-glow-card space-y-4">
+                    <h1 class="text-2xl md:text-4xl font-extrabold neon-text mb-2" data-i18n="home_title">ยินดีต้อนรับสู่ ZENOPHONE × RX Script</h1>
+                    <p class="text-gray-300 text-sm" data-i18n="home_desc">เลือกทำภารกิจ เช็คอินรายวัน 120 ด่าน, ตอบคำถามสุดปั่น, ค้นหาของ, มินิเกมสุ่มของ และเมนูสนับสนุนเรา!</p>
+                    
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-pink-500/30">
+                        <div class="bg-black/50 border border-pink-500/40 p-4 rounded-2xl flex items-center space-x-4">
+                            <div class="text-3xl">👥</div>
+                            <div>
+                                <div class="text-xs text-gray-400" data-i18n="stat_total_users">สมาชิกทั้งหมดในระบบ</div>
+                                <div id="stat-total-users" class="text-xl font-extrabold text-pink-300">0 คน</div>
+                            </div>
+                        </div>
+                        <div class="bg-black/50 border border-pink-500/40 p-4 rounded-2xl flex items-center space-x-4">
+                            <div class="text-3xl animate-pulse">🟢</div>
+                            <div>
+                                <div class="text-xs text-gray-400" data-i18n="stat_online_users">กำลังออนไลน์ขณะนี้</div>
+                                <div id="stat-online-users" class="text-xl font-extrabold text-green-400">1 คน</div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
 
             <!-- TAB 2: กิจกรรม (4 รายการ) -->
             <div id="tab-activities" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 rounded-3xl neon-glow-card">
-                    <h2 class="text-2xl font-extrabold neon-text mb-6">กิจกรรมทั้งหมด</h2>
+                    <h2 class="text-2xl font-extrabold neon-text mb-6" data-i18n="menu_activities">กิจกรรมทั้งหมด</h2>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div onclick="openCheckinModal()" class="bg-black/40 border border-pink-500/30 p-5 rounded-2xl cursor-pointer hover:bg-pink-950/30 transition">
                             <div class="text-3xl mb-2">📅</div>
-                            <h3 class="font-bold text-base text-pink-300">เช็คอินรายวัน (120 ด่าน)</h3>
-                            <p class="text-xs text-gray-400">เช็คอินวันละ 1 ด่าน รีเซ็ตทุก 24 ชม.</p>
+                            <h3 class="font-bold text-base text-pink-300" data-i18n="act_checkin_title">เช็คอินรายวัน (120 ด่าน)</h3>
+                            <p class="text-xs text-gray-400" data-i18n="act_checkin_desc">เช็คอินวันละ 1 ด่าน รีเซ็ตทุก 24 ชม.</p>
                         </div>
                         <div onclick="openTrollQuiz()" class="bg-black/40 border border-pink-500/30 p-5 rounded-2xl cursor-pointer hover:bg-pink-950/30 transition">
                             <div class="text-3xl mb-2">🤪</div>
-                            <h3 class="font-bold text-base text-pink-300">ตอบคำถามสุดปั่น</h3>
-                            <p class="text-xs text-gray-400">200 คำถามต่อวัน ถูก +5 PTS, ผิด -5 PTS</p>
+                            <h3 class="font-bold text-base text-pink-300" data-i18n="act_quiz_title">ตอบคำถามสุดปั่น</h3>
+                            <p class="text-xs text-gray-400" data-i18n="act_quiz_desc">200 คำถามต่อวัน ถูก +5 PTS, ผิด -5 PTS</p>
                         </div>
                         <div onclick="openItemSearch()" class="bg-black/40 border border-pink-500/30 p-5 rounded-2xl cursor-pointer hover:bg-pink-950/30 transition">
                             <div class="text-3xl mb-2">🔍</div>
-                            <h3 class="font-bold text-base text-pink-300">ค้นหาของ</h3>
-                            <p class="text-xs text-gray-400">สุ่มกล่องสมบัติ (ลุ้นรับแต้ม หรือโดนลด 3 แต้ม!)</p>
+                            <h3 class="font-bold text-base text-pink-300" data-i18n="act_search_title">ค้นหาของ</h3>
+                            <p class="text-xs text-gray-400" data-i18n="act_search_desc">สุ่มกล่องสมบัติ (ลุ้นรับแต้ม หรือโดนลด 3 แต้ม!)</p>
                         </div>
                         <div onclick="openGachaModal()" class="bg-black/40 border border-pink-500/30 p-5 rounded-2xl cursor-pointer hover:bg-pink-950/30 transition">
                             <div class="text-3xl mb-2">📦</div>
-                            <h3 class="font-bold text-base text-pink-300">มินิเกมสุ่มของ (สุ่มการ์ด)</h3>
-                            <p class="text-xs text-gray-400">สุ่มการ์ดทอง, ปกติ, หรือการ์ดลดแต้ม!</p>
+                            <h3 class="font-bold text-base text-pink-300" data-i18n="act_gacha_title">มินิเกมสุ่มของ (สุ่มการ์ด)</h3>
+                            <p class="text-xs text-gray-400" data-i18n="act_gacha_desc">สุ่มการ์ดทอง, ปกติ, หรือการ์ดลดแต้ม!</p>
                         </div>
                     </div>
                 </div>
@@ -275,12 +375,12 @@ main_content = """<!DOCTYPE html>
             <div id="tab-support" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 md:p-8 rounded-3xl neon-glow-card text-center space-y-4">
                     <div class="w-16 h-16 bg-pink-500/20 border border-pink-500/50 rounded-full flex items-center justify-center text-3xl mx-auto neon-glow-btn">💖</div>
-                    <h2 class="text-2xl font-extrabold neon-text">สนับสนุนผู้พัฒนา (Support Us)</h2>
-                    <p class="text-xs text-gray-300 max-w-md mx-auto">หากชื่นชอบผลงานพอร์ทัลและสคริปต์ของเรา สามารถสนับสนุนเป็นกำลังใจได้ตามความสะดวกครับ</p>
+                    <h2 class="text-2xl font-extrabold neon-text" data-i18n="support_title">สนับสนุนผู้พัฒนา (Support Us)</h2>
+                    <p class="text-xs text-gray-300 max-w-md mx-auto" data-i18n="support_desc">หากชื่นชอบผลงานพอร์ทัลและสคริปต์ของเรา สามารถสนับสนุนเป็นกำลังใจได้ตามความสะดวกครับ</p>
                     <div class="bg-black/60 border border-pink-500/40 p-5 rounded-2xl max-w-sm mx-auto space-y-2">
-                        <div class="text-xs text-gray-400">เบอร์ TrueMoney Wallet:</div>
+                        <div class="text-xs text-gray-400" data-i18n="support_wallet">เบอร์ TrueMoney Wallet:</div>
                         <div class="text-2xl font-extrabold text-pink-300 tracking-wider">0624792643</div>
-                        <div class="text-[11px] text-purple-300 pt-2 border-t border-pink-500/20">รับเฉพาะวอเล็ต ตามจำนวนที่ท่านจ่ายไหว ขอบคุณมากครับ! 🙏</div>
+                        <div class="text-[11px] text-purple-300 pt-2 border-t border-pink-500/20" data-i18n="support_note">รับเฉพาะวอเล็ต ตามจำนวนที่ท่านจ่ายไหว ขอบคุณมากครับ! 🙏</div>
                     </div>
                 </div>
             </div>
@@ -288,7 +388,7 @@ main_content = """<!DOCTYPE html>
             <!-- TAB 3 -->
             <div id="tab-stats" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 rounded-3xl neon-glow-card">
-                    <h2 class="text-2xl font-extrabold neon-text mb-4">สถิติคะแนน</h2>
+                    <h2 class="text-2xl font-extrabold neon-text mb-4" data-i18n="menu_stats">สถิติคะแนน</h2>
                     <div id="stat-score" class="text-3xl font-extrabold text-pink-400">0 PTS</div>
                 </div>
             </div>
@@ -296,78 +396,91 @@ main_content = """<!DOCTYPE html>
             <!-- TAB 4: เมนูรับแลกรางวัล -->
             <div id="tab-redeem" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 md:p-8 rounded-3xl neon-glow-card">
-                    <h2 class="text-2xl font-extrabold neon-text mb-2">🎁 โซนรับแลกรางวัล (แลกเวลาใช้งาน)</h2>
-                    <p class="text-xs text-gray-300 mb-6">เลือกเวลาที่คุณต้องการแลกด้วยแต้มสะสมของคุณ:</p>
+                    <h2 class="text-2xl font-extrabold neon-text mb-2" data-i18n="redeem_title">🎁 โซนรับแลกรางวัล (แลกเวลาใช้งาน)</h2>
+                    <p class="text-xs text-gray-300 mb-6" data-i18n="redeem_desc">เลือกเวลาที่คุณต้องการแลกด้วยแต้มสะสมของคุณ:</p>
                     
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
                         <div class="bg-black/40 border border-pink-500/30 p-4 rounded-2xl flex flex-col justify-between">
                             <div>
                                 <div class="text-xl font-bold text-pink-300 mb-1">🕒 15 นาที</div>
-                                <div class="text-sm font-semibold text-purple-300 mb-3">50 แต้ม</div>
+                                <div class="text-sm font-semibold text-purple-300 mb-3">50 PTS</div>
                             </div>
-                            <button onclick="redeemTime('15 นาที', 50)" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2 rounded-xl text-xs transition">รับแลก</button>
+                            <button onclick="redeemTime('15 นาที', 50)" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2 rounded-xl text-xs transition" data-i18n="btn_redeem">รับแลก</button>
                         </div>
                         <div class="bg-black/40 border border-pink-500/30 p-4 rounded-2xl flex flex-col justify-between">
                             <div>
                                 <div class="text-xl font-bold text-pink-300 mb-1">🕒 30 นาที</div>
-                                <div class="text-sm font-semibold text-purple-300 mb-3">100 แต้ม</div>
+                                <div class="text-sm font-semibold text-purple-300 mb-3">100 PTS</div>
                             </div>
-                            <button onclick="redeemTime('30 นาที', 100)" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2 rounded-xl text-xs transition">รับแลก</button>
+                            <button onclick="redeemTime('30 นาที', 100)" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2 rounded-xl text-xs transition" data-i18n="btn_redeem">รับแลก</button>
                         </div>
                         <div class="bg-black/40 border border-pink-500/30 p-4 rounded-2xl flex flex-col justify-between">
                             <div>
                                 <div class="text-xl font-bold text-pink-300 mb-1">🕒 45 นาที</div>
-                                <div class="text-sm font-semibold text-purple-300 mb-3">150 แต้ม</div>
+                                <div class="text-sm font-semibold text-purple-300 mb-3">150 PTS</div>
                             </div>
-                            <button onclick="redeemTime('45 นาที', 150)" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2 rounded-xl text-xs transition">รับแลก</button>
+                            <button onclick="redeemTime('45 นาที', 150)" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2 rounded-xl text-xs transition" data-i18n="btn_redeem">รับแลก</button>
                         </div>
                         <div class="bg-black/40 border border-pink-500/30 p-4 rounded-2xl flex flex-col justify-between">
                             <div>
                                 <div class="text-xl font-bold text-pink-300 mb-1">🕒 1 ชั่วโมง</div>
-                                <div class="text-sm font-semibold text-purple-300 mb-3">200 แต้ม</div>
+                                <div class="text-sm font-semibold text-purple-300 mb-3">200 PTS</div>
                             </div>
-                            <button onclick="redeemTime('1 ชั่วโมง', 200)" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2 rounded-xl text-xs transition">รับแลก</button>
+                            <button onclick="redeemTime('1 ชั่วโมง', 200)" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2 rounded-xl text-xs transition" data-i18n="btn_redeem">รับแลก</button>
                         </div>
                         <div class="bg-black/40 border border-pink-500/30 p-4 rounded-2xl flex flex-col justify-between">
                             <div>
                                 <div class="text-xl font-bold text-pink-300 mb-1">🕒 1 ชั่วโมง 30 นาที</div>
-                                <div class="text-sm font-semibold text-purple-300 mb-3">300 แต้ม</div>
+                                <div class="text-sm font-semibold text-purple-300 mb-3">300 PTS</div>
                             </div>
-                            <button onclick="redeemTime('1 ชั่วโมง 30 นาที', 300)" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2 rounded-xl text-xs transition">รับแลก</button>
+                            <button onclick="redeemTime('1 ชั่วโมง 30 นาที', 300)" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2 rounded-xl text-xs transition" data-i18n="btn_redeem">รับแลก</button>
                         </div>
                         <div class="bg-black/40 border border-pink-500/30 p-4 rounded-2xl flex flex-col justify-between">
                             <div>
                                 <div class="text-xl font-bold text-pink-300 mb-1">🕒 2 ชั่วโมง (สูงสุด)</div>
-                                <div class="text-sm font-semibold text-purple-300 mb-3">400 แต้ม</div>
+                                <div class="text-sm font-semibold text-purple-300 mb-3">400 PTS</div>
                             </div>
-                            <button onclick="redeemTime('2 ชั่วโมง (สูงสุด)', 400)" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2 rounded-xl text-xs transition">รับแลก</button>
+                            <button onclick="redeemTime('2 ชั่วโมง (สูงสุด)', 400)" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2 rounded-xl text-xs transition" data-i18n="btn_redeem">รับแลก</button>
                         </div>
                     </div>
 
-                    <!-- ส่วนแสดงลิงก์และข้อความเฉพาะตอนกดรับแลก -->
                     <div id="redeem-link-container" class="hidden bg-black/60 border border-pink-500/50 p-4 rounded-2xl space-y-3">
-                        <h3 class="font-bold text-sm text-pink-300">✨ ลิงก์และข้อมูลการแลกรับของคุณ:</h3>
+                        <h3 class="font-bold text-sm text-pink-300" data-i18n="redeem_link_title">✨ ลิงก์และข้อมูลการแลกรับของคุณ:</h3>
                         <div>
-                            <label class="block text-[11px] text-gray-400 mb-1">ลิงก์สำหรับส่งข้อมูล:</label>
+                            <label class="block text-[11px] text-gray-400 mb-1" data-i18n="redeem_link_label">ลิงก์สำหรับส่งข้อมูล:</label>
                             <input id="redeem-url-output" type="text" readonly class="w-full bg-black/80 border border-pink-500/30 rounded-xl p-2.5 text-xs text-pink-300 focus:outline-none mb-2">
-                            <button onclick="copyRedeemLink()" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2 rounded-xl text-xs transition mb-3">🔗 คัดลอกลิงก์</button>
+                            <button onclick="copyRedeemLink()" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2 rounded-xl text-xs transition mb-3" data-i18n="btn_copy_link">🔗 คัดลอกลิงก์</button>
                         </div>
                         <div>
-                            <label class="block text-[11px] text-gray-400 mb-1">ข้อความรายละเอียด:</label>
+                            <label class="block text-[11px] text-gray-400 mb-1" data-i18n="redeem_text_label">ข้อความรายละเอียด:</label>
                             <textarea id="redeem-text-output" readonly rows="3" class="w-full bg-black/80 border border-pink-500/30 rounded-xl p-2.5 text-xs text-pink-200 focus:outline-none mb-2"></textarea>
-                            <button onclick="copyRedeemText()" class="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-2 rounded-xl text-xs transition">📋 คัดลอกข้อความทั้งหมด</button>
+                            <button onclick="copyRedeemText()" class="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-2 rounded-xl text-xs transition" data-i18n="btn_copy_text">📋 คัดลอกข้อความทั้งหมด</button>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <!-- TAB 5 -->
+            <!-- TAB 5: ตั้งค่าโปรไฟล์และภาษา -->
             <div id="tab-settings" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 rounded-3xl neon-glow-card space-y-4">
-                    <h2 class="text-2xl font-extrabold neon-text mb-4">ตั้งค่าโปรไฟล์</h2>
-                    <input id="setting-username" type="text" class="w-full bg-black/60 border border-pink-500/40 rounded-xl px-4 py-2.5 text-sm text-white">
-                    <input id="setting-avatar" type="text" class="w-full bg-black/60 border border-pink-500/40 rounded-xl px-4 py-2.5 text-sm text-white">
-                    <button onclick="saveProfileSettings()" class="bg-pink-600 text-white font-bold px-6 py-3 rounded-xl text-xs">บันทึก</button>
+                    <h2 class="text-2xl font-extrabold neon-text mb-4" data-i18n="menu_settings">ตั้งค่าโปรไฟล์</h2>
+                    <div>
+                        <label class="block text-xs font-semibold text-pink-300 mb-1" data-i18n="setting_user_label">ชื่อผู้ใช้งาน (USERNAME)</label>
+                        <input id="setting-username" type="text" class="w-full bg-black/60 border border-pink-500/40 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-pink-300 mb-1" data-i18n="setting_avatar_label">ลิงก์รูปโปรไฟล์ (AVATAR URL)</label>
+                        <input id="setting-avatar" type="text" class="w-full bg-black/60 border border-pink-500/40 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-pink-300 mb-1" data-i18n="setting_lang_label">ภาษา (LANGUAGE)</label>
+                        <select id="setting-language" class="w-full bg-black/60 border border-pink-500/40 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none">
+                            <option value="th">🇹🇭 ภาษาไทย (Thai)</option>
+                            <option value="en">🇬🇧 English</option>
+                            <option value="jp">🇯🇵 日本語 (Japanese)</option>
+                        </select>
+                    </div>
+                    <button onclick="saveProfileSettings()" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-3 rounded-xl text-xs transition" data-i18n="btn_save">บันทึก</button>
                 </div>
             </div>
         </main>
@@ -376,70 +489,241 @@ main_content = """<!DOCTYPE html>
     <!-- MODAL: เช็คอิน -->
     <div id="checkin-modal" class="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 hidden">
         <div class="glass-panel p-6 rounded-3xl w-full max-w-md text-center">
-            <h3 class="font-extrabold text-pink-300 text-base mb-2">📅 เช็คอินรายวัน (120 ด่าน)</h3>
+            <h3 class="font-extrabold text-pink-300 text-base mb-2" data-i18n="act_checkin_title">📅 เช็คอินรายวัน (120 ด่าน)</h3>
             <div class="text-2xl font-bold text-pink-400 mb-2" id="current-checkin-level">ด่านที่ 1 / 120</div>
             <div id="checkin-status-msg" class="text-xs text-yellow-300 mb-4"></div>
-            <button id="btn-do-checkin" onclick="doCheckin()" class="w-full bg-pink-600 text-white font-bold py-3 rounded-xl text-xs">เช็คอินรับแต้ม (+20 PTS)</button>
-            <button onclick="document.getElementById('checkin-modal').classList.add('hidden')" class="mt-3 text-xs text-gray-400">ปิด</button>
+            <button id="btn-do-checkin" onclick="doCheckin()" class="w-full bg-pink-600 text-white font-bold py-3 rounded-xl text-xs" data-i18n="btn_checkin">เช็คอินรับแต้ม (+20 PTS)</button>
+            <button onclick="document.getElementById('checkin-modal').classList.add('hidden')" class="mt-3 text-xs text-gray-400" data-i18n="btn_close">ปิด</button>
         </div>
     </div>
 
-    <!-- MODAL: ตอบคำถามสุดปั่น (200 คำถามต่อวัน) -->
+    <!-- MODAL: ตอบคำถามสุดปั่น -->
     <div id="troll-modal" class="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 hidden">
         <div class="glass-panel p-6 rounded-3xl w-full max-w-lg text-center">
             <div class="flex justify-between items-center mb-3 pb-2 border-b border-pink-500/35">
-                <h3 class="font-extrabold text-pink-300 text-base">🤪 ตอบคำถามสุดปั่น</h3>
+                <h3 class="font-extrabold text-pink-300 text-base" data-i18n="act_quiz_title">🤪 ตอบคำถามสุดปั่น</h3>
                 <span id="quiz-counter" class="text-xs text-purple-300 font-semibold">ข้อที่ 1 / 200</span>
             </div>
             <div id="quiz-question" class="text-sm font-semibold bg-black/40 p-4 rounded-2xl mb-3 text-left"></div>
             <div id="quiz-options" class="grid grid-cols-1 gap-2 mb-3"></div>
             <div id="quiz-result" class="mt-2 text-center text-sm font-bold hidden"></div>
-            <button onclick="document.getElementById('troll-modal').classList.add('hidden')" class="mt-2 text-xs text-gray-400 w-full text-center">ปิดหน้าต่าง</button>
+            <button onclick="document.getElementById('troll-modal').classList.add('hidden')" class="mt-2 text-xs text-gray-400 w-full text-center" data-i18n="btn_close">ปิดหน้าต่าง</button>
         </div>
     </div>
 
     <!-- MODAL: ค้นหาของ -->
     <div id="search-modal" class="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4 hidden">
         <div class="glass-panel p-6 rounded-3xl w-full max-w-md text-center">
-            <h3 class="font-extrabold text-pink-300 text-base mb-3">🔍 ค้นหาของ (ลุ้นรับแต้ม หรือโดนลดแต้ม!)</h3>
+            <h3 class="font-extrabold text-pink-300 text-base mb-3" data-i18n="act_search_title">🔍 ค้นหาของ (ลุ้นรับแต้ม หรือโดนลดแต้ม!)</h3>
             <div class="grid grid-cols-3 gap-3 mb-4">
                 <button onclick="pickSearchBox()" class="bg-black/60 p-6 rounded-2xl text-3xl hover:bg-pink-950 transition">📦</button>
                 <button onclick="pickSearchBox()" class="bg-black/60 p-6 rounded-2xl text-3xl hover:bg-pink-950 transition">📦</button>
                 <button onclick="pickSearchBox()" class="bg-black/60 p-6 rounded-2xl text-3xl hover:bg-pink-950 transition">📦</button>
             </div>
             <div id="search-result" class="text-sm font-bold min-h-[2rem]"></div>
-            <button onclick="document.getElementById('search-modal').classList.add('hidden')" class="mt-3 text-xs text-gray-400">ปิด</button>
+            <button onclick="document.getElementById('search-modal').classList.add('hidden')" class="mt-3 text-xs text-gray-400" data-i18n="btn_close">ปิด</button>
         </div>
     </div>
 
-    <!-- MODAL: สุ่มของ (GACHA) พร้อม GIF เต็มจอ -->
+    <!-- MODAL: สุ่มของ (GACHA) พร้อมระบบ GIF การ์ดระบบโหดแบบเต็มจอ (แสดง 15 วินาที พร้อมข้อความสีรุ้งด้านล่าง) -->
     <div id="gacha-modal" class="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center p-4 hidden">
         <div id="gacha-menu" class="text-center space-y-4">
-            <h3 class="text-2xl font-extrabold neon-text">📦 มินิเกมสุ่มการ์ดพิเศษ</h3>
-            <p class="text-xs text-gray-300">ทอง 10% (+10 PTS) | ปกติ 45% (+2 PTS) | ลดแต้ม 20% (-5 PTS) | เกลือ 25% (0 PTS)</p>
+            <h3 class="text-2xl font-extrabold neon-text" data-i18n="act_gacha_title">📦 มินิเกมสุ่มการ์ดพิเศษ</h3>
+            <p class="text-xs text-gray-300" data-i18n="gacha_rates">ทอง 5% (+40 PTS) | ระบบโหด 1% (+300 PTS) | ปกติ 52% (+10 PTS) | ลดแต้ม 50% (-10 PTS) | เกลือ 51% (0 PTS)</p>
             <div class="flex gap-4 justify-center">
-                <button onclick="doGacha(1)" class="bg-pink-600 text-white font-bold py-3 px-6 rounded-xl text-xs">สุ่ม 1 รอบ (10 แต้ม)</button>
-                <button onclick="doGacha(10)" class="bg-purple-600 text-white font-bold py-3 px-6 rounded-xl text-xs">สุ่ม 10 รอบ (40 แต้ม)</button>
+                <button onclick="doGacha(1)" class="bg-pink-600 text-white font-bold py-3 px-6 rounded-xl text-xs" data-i18n="gacha_btn_1">สุ่ม 1 รอบ (5 แต้ม)</button>
+                <button onclick="doGacha(10)" class="bg-purple-600 text-white font-bold py-3 px-6 rounded-xl text-xs" data-i18n="gacha_btn_10">สุ่ม 10 รอบ (20 แต้ม)</button>
             </div>
-            <button onclick="closeGachaModal()" class="block mx-auto mt-4 text-xs text-gray-400">ปิดหน้าต่าง</button>
+            <button onclick="closeGachaModal()" class="block mx-auto mt-4 text-xs text-gray-400" data-i18n="btn_close">ปิดหน้าต่าง</button>
         </div>
 
+        <!-- GIF โหลดเปิดการ์ดปกติ -->
         <div id="gacha-animation" class="hidden inset-0 absolute bg-black flex flex-col items-center justify-center z-50">
             <img src="https://media1.giphy.com/media/vt4UyTpxPLtytijrIQ/giphy.gif" class="w-full max-w-lg h-auto object-contain" alt="Gacha Anim">
-            <p class="text-sm text-pink-300 mt-4 animate-pulse">กำลังสุ่มเปิดการ์ด...</p>
+            <p class="text-sm text-pink-300 mt-4 animate-pulse" data-i18n="gacha_loading">กำลังสุ่มเปิดการ์ด...</p>
         </div>
 
-        <div id="gacha-result-view" class="hidden text-center space-y-4 max-w-md w-full">
+        <!-- GIF เต็มจอสำหรับ "การ์ดระบบโหด" (แสดง 15 วินาที พร้อมข้อความสีรุ้งด้านล่าง) -->
+        <div id="brutal-gif-overlay" class="hidden inset-0 absolute bg-black flex flex-col items-center justify-center z-50 p-4">
+            <img src="https://media4.giphy.com/media/hG6lcWJqjUbz76NP3y/giphy.gif" class="w-full h-full object-cover absolute inset-0" alt="Brutal Card Anim">
+            <div class="absolute bottom-10 z-20 text-center bg-black/80 px-6 py-4 rounded-2xl border border-pink-500/50 space-y-2">
+                <p class="text-lg font-extrabold text-yellow-300 animate-bounce" data-i18n="brutal_alert">⚡ ตื่นตาตื่นใจ! ได้รับการ์ดระบบโหด (+300 แต้ม)! ⚡</p>
+                <div class="text-base font-extrabold rainbow-animation" data-i18n="brutal_rainbow">ดูสิว่าคุณได้กาศอะไร</div>
+            </div>
+        </div>
+
+        <div id="gacha-result-view" class="hidden text-center space-y-4 max-w-md w-full z-20">
             <div id="gacha-gif-gold-container" class="hidden">
                 <img src="https://media3.giphy.com/media/O4dW6bffssa1somUWY/giphy.gif" class="w-full h-48 object-contain mb-2" alt="Gold Anim">
             </div>
             <div id="gacha-result-text" class="text-base font-bold text-pink-300 bg-black/80 p-5 rounded-2xl border border-pink-500/50"></div>
-            <button onclick="resetGachaView()" class="bg-white/20 text-white text-xs font-semibold py-2.5 px-6 rounded-xl">สุ่มอีกครั้ง</button>
-            <button onclick="closeGachaModal()" class="block mx-auto text-xs text-gray-400 mt-2">กลับสู่เมนูหลัก</button>
+            <button onclick="resetGachaView()" class="bg-white/20 text-white text-xs font-semibold py-2.5 px-6 rounded-xl" data-i18n="btn_retry">สุ่มอีกครั้ง</button>
+            <button onclick="closeGachaModal()" class="block mx-auto text-xs text-gray-400 mt-2" data-i18n="btn_back_menu">กลับสู่เมนูหลัก</button>
         </div>
     </div>
 
     <script>
+        // พจนานุกรมแปลภาษา (ไทย, อังกฤษ, ญี่ปุ่น)
+        const translations = {
+            th: {
+                score_label: "แต้มสะสม",
+                playtime_label: "เวลาเล่น",
+                menu_home: "หน้าหลัก (Dashboard)",
+                menu_activities: "กิจกรรมทั้งหมด",
+                menu_support: "สนับสนุนเรา",
+                menu_stats: "สถิติแต้ม",
+                menu_redeem: "รับแลกรางวัล",
+                menu_settings: "ตั้งค่าโปรไฟล์",
+                menu_logout: "🚪 ออกจากระบบ",
+                home_title: "ยินดีต้อนรับสู่ ZENOPHONE × RX Script",
+                home_desc: "เลือกทำภารกิจ เช็คอินรายวัน 120 ด่าน, ตอบคำถามสุดปั่น, ค้นหาของ, มินิเกมสุ่มของ และเมนูสนับสนุนเรา!",
+                stat_total_users: "สมาชิกทั้งหมดในระบบ",
+                stat_online_users: "กำลังออนไลน์ขณะนี้",
+                act_checkin_title: "เช็คอินรายวัน (120 ด่าน)",
+                act_checkin_desc: "เช็คอินวันละ 1 ด่าน รีเซ็ตทุก 24 ชม.",
+                act_quiz_title: "ตอบคำถามสุดปั่น",
+                act_quiz_desc: "200 คำถามต่อวัน ถูก +5 PTS, ผิด -5 PTS",
+                act_search_title: "ค้นหาของ",
+                act_search_desc: "สุ่มกล่องสมบัติ (ลุ้นรับแต้ม หรือโดนลด 3 แต้ม!)",
+                act_gacha_title: "มินิเกมสุ่มของ (สุ่มการ์ด)",
+                act_gacha_desc: "สุ่มการ์ดทอง, ปกติ, หรือการ์ดลดแต้ม!",
+                support_title: "สนับสนุนผู้พัฒนา (Support Us)",
+                support_desc: "หากชื่นชอบผลงานพอร์ทัลและสคริปต์ของเรา สามารถสนับสนุนเป็นกำลังใจได้ตามความสะดวกครับ",
+                support_wallet: "เบอร์ TrueMoney Wallet:",
+                support_note: "รับเฉพาะวอเล็ต ตามจำนวนที่ท่านจ่ายไหว ขอบคุณมากครับ! 🙏",
+                redeem_title: "🎁 โซนรับแลกรางวัล (แลกเวลาใช้งาน)",
+                redeem_desc: "เลือกเวลาที่คุณต้องการแลกด้วยแต้มสะสมของคุณ:",
+                btn_redeem: "รับแลก",
+                redeem_link_title: "✨ ลิงก์และข้อมูลการแลกรับของคุณ:",
+                redeem_link_label: "ลิงก์สำหรับส่งข้อมูล:",
+                btn_copy_link: "🔗 คัดลอกลิงก์",
+                redeem_text_label: "ข้อความรายละเอียด:",
+                btn_copy_text: "📋 คัดลอกข้อความทั้งหมด",
+                setting_user_label: "ชื่อผู้ใช้งาน (USERNAME)",
+                setting_avatar_label: "ลิงก์รูปโปรไฟล์ (AVATAR URL)",
+                setting_lang_label: "ภาษา (LANGUAGE)",
+                btn_save: "บันทึก",
+                btn_checkin: "เช็คอินรับแต้ม (+20 PTS)",
+                btn_close: "ปิด",
+                gacha_rates: "ทอง 5% (+40 PTS) | ระบบโหด 1% (+300 PTS) | ปกติ 52% (+10 PTS) | ลดแต้ม 50% (-10 PTS) | เกลือ 51% (0 PTS)",
+                gacha_btn_1: "สุ่ม 1 รอบ (5 แต้ม)",
+                gacha_btn_10: "สุ่ม 10 รอบ (20 แต้ม)",
+                gacha_loading: "กำลังสุ่มเปิดการ์ด...",
+                brutal_alert: "⚡ ตื่นตาตื่นใจ! ได้รับการ์ดระบบโหด (+300 แต้ม)! ⚡",
+                brutal_rainbow: "ดูสิว่าคุณได้กาศอะไร",
+                btn_retry: "สุ่มอีกครั้ง",
+                btn_back_menu: "กลับสู่เมนูหลัก"
+            },
+            en: {
+                score_label: "Total Points",
+                playtime_label: "Playtime",
+                menu_home: "Dashboard",
+                menu_activities: "All Activities",
+                menu_support: "Support Us",
+                menu_stats: "Points Stats",
+                menu_redeem: "Redeem Rewards",
+                menu_settings: "Profile Settings",
+                menu_logout: "🚪 Logout",
+                home_title: "Welcome to ZENOPHONE × RX Script",
+                home_desc: "Choose missions, daily check-in (120 levels), trivia quiz, item search, and gacha minigames!",
+                stat_total_users: "Total System Users",
+                stat_online_users: "Online Right Now",
+                act_checkin_title: "Daily Check-in (120 Levels)",
+                act_checkin_desc: "1 check-in per day, resets every 24 hours.",
+                act_quiz_title: "Troll Trivia Quiz",
+                act_quiz_desc: "200 questions daily: Correct +5 PTS, Wrong -5 PTS",
+                act_search_title: "Item Search",
+                act_search_desc: "Random treasure box (win points or lose 3 points!)",
+                act_gacha_title: "Gacha Card Minigame",
+                act_gacha_desc: "Roll for gold cards, normal cards, or penalty cards!",
+                support_title: "Support Us",
+                support_desc: "If you love our portal and scripts, feel free to support us as you wish.",
+                support_wallet: "TrueMoney Wallet Number:",
+                support_note: "Wallet only, any amount is appreciated. Thank you! 🙏",
+                redeem_title: "🎁 Redeem Rewards (Time)",
+                redeem_desc: "Choose the package you want to redeem with your points:",
+                btn_redeem: "Redeem",
+                redeem_link_title: "✨ Your Redeem Link & Details:",
+                redeem_link_label: "Submission Link:",
+                btn_copy_link: "🔗 Copy Link",
+                redeem_text_label: "Detail Message:",
+                btn_copy_text: "📋 Copy All Text",
+                setting_user_label: "USERNAME",
+                setting_avatar_label: "AVATAR URL",
+                setting_lang_label: "LANGUAGE",
+                btn_save: "Save",
+                btn_checkin: "Check-in (+20 PTS)",
+                btn_close: "Close",
+                gacha_rates: "Gold 5% (+40) | Brutal 1% (+300) | Normal 52% (+10) | Penalty 50% (-10) | Salt 51% (0)",
+                gacha_btn_1: "Roll 1x (5 PTS)",
+                gacha_btn_10: "Roll 10x (20 PTS)",
+                gacha_loading: "Rolling cards...",
+                brutal_alert: "⚡ Amazing! Received Brutal Card (+300 PTS)! ⚡",
+                brutal_rainbow: "Look what card you got",
+                btn_retry: "Roll Again",
+                btn_back_menu: "Back to Main Menu"
+            },
+            jp: {
+                score_label: "保有ポイント",
+                playtime_label: "プレイ時間",
+                menu_home: "ダッシュボード",
+                menu_activities: "アクティビティ一覧",
+                menu_support: "開発者支援",
+                menu_stats: "ポイント統計",
+                menu_redeem: "報酬交換",
+                menu_settings: "プロフィール設定",
+                menu_logout: "🚪 ログアウト",
+                home_title: "ZENOPHONE × RX Script へようこそ",
+                home_desc: "デイリーチェックイン、クイズ、宝探し、ガチャミニゲームを楽しもう！",
+                stat_total_users: "総ユーザー数",
+                stat_online_users: "現在のオンライン数",
+                act_checkin_title: "デイリーチェックイン (120段階)",
+                act_checkin_desc: "1日1回、24時間ごとにリセットされます。",
+                act_quiz_title: "おもしろクイズ",
+                act_quiz_desc: "毎日200問：正解 +5 PTS、不正解 -5 PTS",
+                act_search_title: "アイテム探し",
+                act_search_desc: "宝箱をランダムオープン（ポイント獲得 or -3ポイント！）",
+                act_gacha_title: "ガチャカードミニゲーム",
+                act_gacha_desc: "ゴールドカード、通常カード、ペナルティカードを引こう！",
+                support_title: "開発者支援 (Support Us)",
+                support_desc: "ポータルやスクリプトをお気に召していただけましたら、ご支援よろしくお願いいたします。",
+                support_wallet: "TrueMoney ウォレット番号:",
+                support_note: "ウォレットのみ対応、お気持ち程度で構いません。ありがとうございます！ 🙏",
+                redeem_title: "🎁 報酬交換ゾーン (利用時間)",
+                redeem_desc: "ポイントを使ってお好きな時間プランと交換できます：",
+                btn_redeem: "交換する",
+                redeem_link_title: "✨ 交換リンクと詳細情報：",
+                redeem_link_label: "送信リンク:",
+                btn_copy_link: "🔗 リンクをコピー",
+                redeem_text_label: "詳細テキスト:",
+                btn_copy_text: "📋 すべてのテキストをコピー",
+                setting_user_label: "ユーザー名 (USERNAME)",
+                setting_avatar_label: "アバター画像URL (AVATAR URL)",
+                setting_lang_label: "言語設定 (LANGUAGE)",
+                btn_save: "保存",
+                btn_checkin: "チェックインして獲得 (+20 PTS)",
+                btn_close: "閉じる",
+                gacha_rates: "ゴールド 5% (+40) | 激レア 1% (+300) | 通常 52% (+10) | ペナルティ 50% (-10) | ハズレ 51% (0)",
+                gacha_btn_1: "1回ガチャ (5 PTS)",
+                gacha_btn_10: "10連ガチャ (20 PTS)",
+                gacha_loading: "カードを引いています...",
+                brutal_alert: "⚡ 凄まじい！激レアシステムカードを獲得 (+300 PTS)！ ⚡",
+                brutal_rainbow: "何が当たったか見てみよう",
+                btn_retry: "もう一度引く",
+                btn_back_menu: "メインメニューに戻る"
+            }
+        };
+
+        function applyLanguage(lang) {
+            const t = translations[lang] || translations['th'];
+            document.querySelectorAll('[data-i18n]').forEach(el => {
+                const key = el.getAttribute('data-i18n');
+                if (t[key]) {
+                    el.innerText = t[key];
+                }
+            });
+        }
+
         const mobileBgs = [
             'https://static.zerochan.net/Chou.Kaguya-hime.full.4655768.jpg',
             'https://static.zerochan.net/Chou.Kaguya-hime.full.4650388.jpg',
@@ -471,12 +755,29 @@ main_content = """<!DOCTYPE html>
             if (currentUser.lastCheckinTime === undefined) currentUser.lastCheckinTime = 0;
             if (!currentUser.createdAt) currentUser.createdAt = new Date().toLocaleString('th-TH');
             if (!currentUser.avatar) currentUser.avatar = 'https://s1.zerochan.net/Chou.Kaguya-hime.600.4652963.jpg';
+            if (!currentUser.language) currentUser.language = 'th';
             if (!currentUser.answeredQuestions) currentUser.answeredQuestions = [];
             if (!currentUser.lastQuizDate) currentUser.lastQuizDate = "";
 
+            applyLanguage(currentUser.language);
             updateProfileUI();
             updateBackground(0);
+            fetchStats();
+            setInterval(fetchStats, 10000);
         };
+
+        async function fetchStats() {
+            try {
+                let res = await fetch('/api/stats');
+                let data = await res.json();
+                if(data.success) {
+                    document.getElementById('stat-total-users').innerText = data.totalUsers + ' คน';
+                    document.getElementById('stat-online-users').innerText = data.onlineUsers + ' คน';
+                }
+            } catch(e) {
+                console.log("Failed to fetch stats");
+            }
+        }
 
         function updateProfileUI() {
             document.getElementById('profile-username').innerText = `@${currentUser.username}`;
@@ -485,13 +786,16 @@ main_content = """<!DOCTYPE html>
             if (document.getElementById('stat-score')) document.getElementById('stat-score').innerText = `${currentUser.score} PTS`;
             if (document.getElementById('setting-username')) document.getElementById('setting-username').value = currentUser.username;
             if (document.getElementById('setting-avatar')) document.getElementById('setting-avatar').value = currentUser.avatar || '';
+            if (document.getElementById('setting-language')) document.getElementById('setting-language').value = currentUser.language || 'th';
         }
 
-        function saveUserSession() {
+        async function saveUserSession() {
             localStorage.setItem('current_logged_user', JSON.stringify(currentUser));
-            let users = JSON.parse(localStorage.getItem('portal_users')) || [];
-            const idx = users.findIndex(u => u.email === currentUser.email);
-            if (idx !== -1) { users[idx] = currentUser; localStorage.setItem('portal_users', JSON.stringify(users)); }
+            await fetch('/api/update', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(currentUser)
+            });
         }
 
         function switchTab(tabName) {
@@ -529,7 +833,6 @@ main_content = """<!DOCTYPE html>
             updateBackground(bgIdx);
         }
 
-        // เมนูรับแลกรางวัล (สร้างลิงก์พร้อมข้อความรายละเอียด)
         function redeemTime(timeStr, cost) {
             if (currentUser.score < cost) {
                 alert(`⚠️ แต้มของคุณไม่พอ! ต้องการ ${cost} PTS (คุณมี ${currentUser.score} PTS)`);
@@ -588,7 +891,6 @@ main_content = """<!DOCTYPE html>
             alert('🎉 เช็คอินสำเร็จ +20 แต้ม');
         }
 
-        // สร้างฐานข้อมูลคำถามสุดปั่น 200 ข้อ
         const allTrollQuestions = [];
         const templatesQ = [
             "ถ้าคุณวิ่งแซงคนที่ {n} ของการแข่งขัน คุณจะได้ที่เท่าไหร่?",
@@ -608,7 +910,6 @@ main_content = """<!DOCTYPE html>
 
         function openTrollQuiz() {
             document.getElementById('troll-modal').classList.remove('hidden');
-            
             const todayStr = new Date().toDateString();
             if (currentUser.lastQuizDate !== todayStr) {
                 currentUser.lastQuizDate = todayStr;
@@ -695,10 +996,12 @@ main_content = """<!DOCTYPE html>
         function resetGachaView() {
             document.getElementById('gacha-menu').classList.remove('hidden');
             document.getElementById('gacha-animation').classList.add('hidden');
+            document.getElementById('brutal-gif-overlay').classList.add('hidden');
             document.getElementById('gacha-result-view').classList.add('hidden');
         }
+
         function doGacha(rounds) {
-            const cost = rounds === 1 ? 10 : 40;
+            const cost = rounds === 1 ? 5 : 20;
             if (currentUser.score < cost) { alert(`⚠️ แต้มไม่พอ ต้องการ ${cost} PTS`); return; }
             currentUser.score -= cost;
             saveUserSession(); updateProfileUI();
@@ -707,21 +1010,24 @@ main_content = """<!DOCTYPE html>
             document.getElementById('gacha-animation').classList.remove('hidden');
 
             setTimeout(() => {
-                document.getElementById('gacha-animation').classList.add('hidden');
-                document.getElementById('gacha-result-view').classList.remove('hidden');
-
-                let totalEarned = 0, goldCount = 0, normalCount = 0, penaltyCount = 0;
+                let totalEarned = 0, goldCount = 0, brutalCount = 0, normalCount = 0, penaltyCount = 0, saltCount = 0;
+                
                 for (let i = 0; i < rounds; i++) {
                     const r = Math.random() * 100;
-                    if (r < 10) { 
-                        totalEarned += 10; 
-                        goldCount++; 
-                    } else if (r < 55) { 
-                        totalEarned += 2; 
-                        normalCount++; 
-                    } else if (r < 75) { 
-                        totalEarned -= 5; 
-                        penaltyCount++; 
+                    if (r < 1) {
+                        totalEarned += 300;
+                        brutalCount++;
+                    } else if (r < (1 + 5)) {
+                        totalEarned += 40;
+                        goldCount++;
+                    } else if (r < (1 + 5 + 52)) {
+                        totalEarned += 10;
+                        normalCount++;
+                    } else if (r < (1 + 5 + 52 + 50)) {
+                        totalEarned -= 10;
+                        penaltyCount++;
+                    } else {
+                        saltCount++;
                     }
                 }
                 
@@ -730,28 +1036,45 @@ main_content = """<!DOCTYPE html>
 
                 const textDiv = document.getElementById('gacha-result-text');
                 const goldContainer = document.getElementById('gacha-gif-gold-container');
-                if (goldCount > 0) {
-                    goldContainer.classList.remove('hidden');
-                } else {
-                    goldContainer.classList.add('hidden');
-                }
+                if (goldCount > 0) goldContainer.classList.remove('hidden');
+                else goldContainer.classList.add('hidden');
 
                 textDiv.innerHTML = `🌟 ผลการสุ่ม (${rounds} รอบ):<br>
-                    - การ์ดทอง: ${goldCount} ใบ<br>
-                    - การ์ดปกติ: ${normalCount} ใบ<br>
-                    - การ์ดลดแต้ม: ${penaltyCount} ใบ (-5 PTS/ใบ)<br>
+                    - ⚡ การ์ดระบบโหด (+300): ${brutalCount} ใบ<br>
+                    - ✨ การ์ดทอง (+40): ${goldCount} ใบ<br>
+                    - 🃏 การ์ดปกติ (+10): ${normalCount} ใบ<br>
+                    - 💀 การ์ดลดแต้ม (-10): ${penaltyCount} ใบ<br>
+                    - 🧂 เกลือ (0): ${saltCount} ใบ<br>
                     แต้มสุทธิที่ได้รับ: <span class="${totalEarned >= 0 ? 'text-pink-400' : 'text-red-400'} font-extrabold">${totalEarned >= 0 ? '+' + totalEarned : totalEarned} PTS</span>`;
+
+                document.getElementById('gacha-animation').classList.add('hidden');
+
+                if (brutalCount > 0) {
+                    const brutalOverlay = document.getElementById('brutal-gif-overlay');
+                    brutalOverlay.classList.remove('hidden');
+                    setTimeout(() => {
+                        brutalOverlay.classList.add('hidden');
+                        document.getElementById('gacha-result-view').classList.remove('hidden');
+                    }, 15000);
+                } else {
+                    document.getElementById('gacha-result-view').classList.remove('hidden');
+                }
+
             }, 3500);
         }
 
         function saveProfileSettings() {
             const name = document.getElementById('setting-username').value.trim();
             const avatar = document.getElementById('setting-avatar').value.trim();
+            const lang = document.getElementById('setting-language').value;
             if (!name) return;
             currentUser.username = name;
             if (avatar) currentUser.avatar = avatar;
-            saveUserSession(); updateProfileUI();
-            alert('✨ บันทึกสำเร็จ!');
+            currentUser.language = lang;
+            saveUserSession(); 
+            updateProfileUI();
+            applyLanguage(lang);
+            alert('✨ บันทึกสำเร็จ / Saved / 保存しました!');
         }
 
         function logout() {
@@ -769,10 +1092,103 @@ with open("index.html", "w", encoding="utf-8") as f:
 with open("main.html", "w", encoding="utf-8") as f:
     f.write(main_content)
 
-class Handler(http.server.SimpleHTTPRequestHandler):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=Directory, **kwargs)
+class MyHandler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        client_ip = self.client_address[0]
+        db = load_database()
+        db.setdefault("online_ips", {})
+        db["online_ips"][client_ip] = time.time()
+        
+        current_time = time.time()
+        db["online_ips"] = {ip: t for ip, t in db["online_ips"].items() if current_time - t < 60}
+        save_database(db)
 
-with socketserver.TCPServer(("", PORT), Handler) as httpd:
-    print(f"🚀 Server running on http://localhost:{PORT}")
-    httpd.serve_forever()
+        if self.path == '/api/stats':
+            self.send_response(200)
+            self.send_header("Content-type", "application/json; charset=utf-8")
+            self.end_headers()
+            stats_response = {
+                "success": True,
+                "totalUsers": len(db.get("users", [])),
+                "onlineUsers": max(1, len(db.get("online_ips", {})))
+            }
+            self.wfile.write(json.dumps(stats_response, ensure_ascii=False).encode('utf-8'))
+            return
+
+        super().do_GET()
+
+    def do_POST(self):
+        content_length = int(self.headers.get('Content-Length', 0))
+        post_data = self.rfile.read(content_length)
+        try:
+            data = json.loads(post_data.decode('utf-8'))
+        except:
+            data = {}
+
+        db = load_database()
+        users = db.setdefault("users", [])
+
+        if self.path == '/api/register':
+            email = data.get('email')
+            if any(u.get('email') == email for u in users):
+                response = {"success": False, "message": "อีเมลนี้ถูกใช้งานแล้ว"}
+            else:
+                new_user = {
+                    "username": data.get('username'),
+                    "email": email,
+                    "pass": data.get('pass'),
+                    "avatar": data.get('avatar'),
+                    "language": "th",
+                    "score": 0,
+                    "playtime": 0,
+                    "checkinDay": 1,
+                    "lastCheckinTime": 0,
+                    "createdAt": "วันนี้",
+                    "answeredQuestions": [],
+                    "lastQuizDate": ""
+                }
+                users.append(new_user)
+                save_database(db)
+                response = {"success": True, "user": new_user}
+
+            self.send_response(200)
+            self.send_header("Content-type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps(response, ensure_ascii=False).encode('utf-8'))
+
+        elif self.path == '/api/login':
+            email = data.get('email')
+            password = data.get('pass')
+            found_user = None
+            for u in users:
+                if u.get('email') == email and u.get('pass') == password:
+                    found_user = u
+                    break
+            
+            if found_user:
+                response = {"success": True, "user": found_user}
+            else:
+                response = {"success": False, "message": "อีเมลหรือรหัสผ่านไม่ถูกต้อง"}
+
+            self.send_response(200)
+            self.send_header("Content-type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps(response, ensure_ascii=False).encode('utf-8'))
+
+        elif self.path == '/api/update':
+            email = data.get('email')
+            for i, u in enumerate(users):
+                if u.get('email') == email:
+                    users[i] = data
+                    save_database(db)
+                    break
+            response = {"success": True}
+            self.send_response(200)
+            self.send_header("Content-type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps(response).encode('utf-8'))
+
+if __name__ == "__main__":
+    with socketserver.TCPServer(("", PORT), MyHandler) as httpd:
+        print(f"🚀 Server running on http://localhost:{PORT}")
+        httpd.serve_forever()

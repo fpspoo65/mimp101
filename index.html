@@ -23,6 +23,15 @@
     </style>
 </head>
 <body class="text-white min-h-screen flex items-center justify-center p-4 relative overflow-x-hidden">
+    <div id="vpn-block-screen" class="fixed inset-0 z-50 bg-black/95 flex flex-col items-center justify-center p-6 text-center hidden">
+        <div class="glass-panel p-8 rounded-3xl max-w-md w-full border border-red-500/50 space-y-4">
+            <div class="text-4xl">🚨</div>
+            <h2 class="text-2xl font-extrabold text-red-400">ตรวจพบการใช้งาน VPN / Proxy</h2>
+            <p class="text-xs text-gray-300">ระบบรักษาความปลอดภัยไม่อนุญาตให้เข้าใช้งานเว็บไซต์ผ่านเครือข่าย VPN กรุณาปิดการใช้งาน VPN แล้วรีเฟรชหน้าใหม่อีกครั้ง</p>
+            <button onclick="location.reload()" class="w-full bg-red-600 hover:bg-red-500 text-white font-bold py-3 rounded-xl text-xs transition">🔄 ตรวจสอบใหม่อีกครั้ง</button>
+        </div>
+    </div>
+
     <div id="main-card-container" class="relative z-10 w-full max-w-md p-6 md:p-8 rounded-3xl glass-panel neon-glow-card">
         <div id="form-register" class="block">
             <div class="text-center mb-5">
@@ -71,20 +80,46 @@
         </div>
     </div>
 
-    <!-- โหลดเข้าสู่ระบบ 10 วินาที -->
+    <!-- MODAL: เลือกภาษาสำหรับสมาชิกใหม่ -->
+    <div id="welcome-lang-modal" class="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4 hidden">
+        <div class="glass-panel p-6 rounded-3xl w-full max-w-sm text-center space-y-4 border border-pink-500/60">
+            <div class="text-3xl">🌐</div>
+            <h3 class="font-extrabold text-pink-300 text-base">กรุณาเลือกภาษาที่คุณต้องการใช้งาน</h3>
+            <p class="text-[11px] text-gray-300">Please select your preferred language / 使用する言語を選択してください</p>
+            <div class="space-y-2 pt-2">
+                <button onclick="setNewUserLanguage('th')" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2.5 rounded-xl text-xs transition">🇹🇭 ภาษาไทย (Thai)</button>
+                <button onclick="setNewUserLanguage('en')" class="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-2.5 rounded-xl text-xs transition">🇬🇧 English</button>
+                <button onclick="setNewUserLanguage('jp')" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 rounded-xl text-xs transition">🇯🇵 日本語 (Japanese)</button>
+            </div>
+        </div>
+    </div>
+
     <div id="success-overlay" class="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center hidden opacity-0 transition-opacity duration-700">
         <img src="https://static.zerochan.net/Chou.Kaguya-hime.full.4658215.jpg" class="absolute inset-0 w-full h-full object-cover hidden md:block" alt="Desktop">
         <img src="https://static.zerochan.net/Chou.Kaguya-hime.full.4655768.jpg" class="absolute inset-0 w-full h-full object-cover block md:hidden" alt="Mobile">
         <div class="absolute inset-0 bg-black/70"></div>
         <div class="absolute top-10 z-20 text-center px-4">
             <h2 id="welcome-user-text" class="text-2xl font-extrabold neon-text">ยินดีต้อนรับ</h2>
-            <p class="text-xs text-pink-300 mt-2">กำลังโหลดเข้าสู่หน้าหลัก (<span id="countdown-timer">10</span> วินาที)...</p>
+            <p class="text-xs text-pink-300 mt-2">กำลังโหลดเข้าสู่หน้าหลัก (<span id="countdown-timer">3</span> วินาที)...</p>
         </div>
     </div>
 
     <script>
         const defaultAvatar = 'https://s1.zerochan.net/Chou.Kaguya-hime.600.4652963.jpg';
         document.getElementById('profile-preview').src = defaultAvatar;
+
+        async function checkVPN() {
+            try {
+                let res = await fetch('https://ipapi.co/json/');
+                let data = await res.json();
+                if (data.org && (data.org.toLowerCase().includes('vpn') || data.org.toLowerCase().includes('proxy') || data.org.toLowerCase().includes('hosting'))) {
+                    document.getElementById('vpn-block-screen').classList.remove('hidden');
+                }
+            } catch (err) {
+                console.log("VPN Check skipped");
+            }
+        }
+        checkVPN();
 
         function switchForm(type) {
             if (type === 'login') {
@@ -95,61 +130,78 @@
                 document.getElementById('form-register').classList.remove('hidden');
             }
         }
-        function handleRegister(e) {
+
+        let pendingRegisteredUser = null;
+
+        async function handleRegister(e) {
             e.preventDefault();
             const username = document.getElementById('reg-username').value;
             const email = document.getElementById('reg-email').value;
             const pass = document.getElementById('reg-password').value;
-            let users = JSON.parse(localStorage.getItem('portal_users')) || [];
-            if (users.find(u => u.email === email)) { alert('⚠️ อีเมลนี้ถูกใช้แล้ว'); return; }
             
-            const nowStr = new Date().toLocaleString('th-TH', { dateStyle: 'full', timeStyle: 'medium' });
-            const newUser = { 
-                username, 
-                email, 
-                pass, 
-                avatar: defaultAvatar, 
-                score: 0, 
-                sessionStart: Date.now(), 
-                totalPlaytimeSec: 0, 
-                checkinDay: 1, 
-                lastCheckinTime: 0,
-                createdAt: nowStr,
-                answeredQuestions: [],
-                lastQuizDate: ""
-            };
-            users.push(newUser);
-            localStorage.setItem('portal_users', JSON.stringify(users));
-            localStorage.setItem('current_logged_user', JSON.stringify(newUser));
-            triggerSuccess(newUser.username, newUser.avatar);
+            const response = await fetch('/api/register', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, email, pass, avatar: defaultAvatar })
+            });
+            const result = await response.json();
+            if(!result.success) {
+                alert('⚠️ ' + result.message);
+                return;
+            }
+            pendingRegisteredUser = result.user;
+            // เปิด Modal เลือกภาษาสำหรับสมาชิกใหม่ทันที
+            document.getElementById('welcome-lang-modal').classList.remove('hidden');
         }
-        function handleLoginSubmit(e) {
+
+        function setNewUserLanguage(lang) {
+            if(pendingRegisteredUser) {
+                pendingRegisteredUser.language = lang;
+                localStorage.setItem('current_logged_user', JSON.stringify(pendingRegisteredUser));
+                // อัปเดตข้อมูลภาษาลง Database ทันที
+                fetch('/api/update', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(pendingRegisteredUser)
+                });
+                document.getElementById('welcome-lang-modal').classList.add('hidden');
+                triggerSuccess(pendingRegisteredUser.username);
+            }
+        }
+
+        async function handleLoginSubmit(e) {
             e.preventDefault();
             const email = document.getElementById('login-email').value;
             const pass = document.getElementById('login-password').value;
-            let users = JSON.parse(localStorage.getItem('portal_users')) || [];
-            const user = users.find(u => u.email === email && u.pass === pass);
-            if (!user) { alert('⚠️ อีเมลหรือรหัสผ่านไม่ถูกต้อง'); return; }
-            if (user.score === undefined) user.score = 0;
-            if (!user.createdAt) user.createdAt = new Date().toLocaleString('th-TH');
-            if (!user.answeredQuestions) user.answeredQuestions = [];
-            user.sessionStart = Date.now();
-            localStorage.setItem('current_logged_user', JSON.stringify(user));
-            triggerSuccess(user.username, user.avatar);
+            
+            const response = await fetch('/api/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, pass })
+            });
+            const result = await response.json();
+            if(!result.success) {
+                alert('⚠️ ' + result.message);
+                return;
+            }
+            if(!result.user.language) result.user.language = 'th';
+            localStorage.setItem('current_logged_user', JSON.stringify(result.user));
+            triggerSuccess(result.user.username);
         }
-        function triggerSuccess(name, avatar) {
+
+        function triggerSuccess(name) {
             document.getElementById('main-card-container').style.display = 'none';
             const overlay = document.getElementById('success-overlay');
             overlay.classList.remove('hidden');
             setTimeout(() => overlay.classList.remove('opacity-0'), 50);
             document.getElementById('welcome-user-text').innerText = `ยินดีต้อนรับ, @${name}!`;
-            let timeLeft = 10;
+            let timeLeft = 3;
             const timer = setInterval(() => {
                 timeLeft--;
                 document.getElementById('countdown-timer').innerText = timeLeft;
                 if (timeLeft <= 0) clearInterval(timer);
             }, 1000);
-            setTimeout(() => { window.location.href = 'main.html'; }, 10000);
+            setTimeout(() => { window.location.href = 'main.html'; }, 3000);
         }
     </script>
 </body>

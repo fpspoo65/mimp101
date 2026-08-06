@@ -1,0 +1,31 @@
+{
+    "users": [
+        {
+            "username": "Zoom",
+            "email": "fpspor44@gmail.com",
+            "pass": "1234",
+            "avatar": "https://s1.zerochan.net/Chou.Kaguya-hime.600.4652963.jpg",
+            "score": 4349,
+            "playtime": 0,
+            "checkinDay": 2,
+            "lastCheckinTime": 1786027292249,
+            "createdAt": "วันนี้",
+            "answeredQuestions": [
+                1,
+                1,
+                2,
+                3,
+                4,
+                5
+            ],
+            "lastQuizDate": "Thu Aug 06 2026",
+            "sessionStart": 1786026963719,
+            "totalPlaytimeSec": 0,
+            "language": "th",
+            "streak": 0
+        }
+    ],
+    "online_ips": {
+        "127.0.0.1": 1786034863.698352
+    }
+}
