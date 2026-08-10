@@ -172,7 +172,10 @@
                                 <span id="xo-current-room-id" class="text-base font-extrabold text-pink-300 tracking-wider">------</span>
                             </div>
                             <div id="xo-turn-status" class="text-xs font-bold text-yellow-300 animate-pulse">⏳ กำลังรอผู้เล่นอีกคนเข้ามา...</div>
-                            <button onclick="leaveXORoom()" class="bg-red-500/20 hover:bg-red-500/40 text-red-300 px-3 py-1.5 rounded-xl text-xs transition">❌ ออกจากห้อง</button>
+                            <div class="flex gap-2">
+                                <button id="btn-close-room" onclick="closeXORoom()" class="hidden bg-red-600/30 hover:bg-red-600/50 text-red-300 border border-red-500/40 px-3 py-1.5 rounded-xl text-xs transition">🔒 ปิดห้อง</button>
+                                <button onclick="leaveXORoom()" class="bg-red-500/20 hover:bg-red-500/40 text-red-300 px-3 py-1.5 rounded-xl text-xs transition">❌ ออกจากห้อง</button>
+                            </div>
                         </div>
 
                         <!-- แสดงรายชื่อผู้เล่นในห้องพร้อมแถบเน็ตและเลขปิง -->
@@ -761,7 +764,6 @@
         let isVoiceActive = false;
 
         async function createXORoom() {
-            // ตรวจสอบอายุบัญชีต้องมากกว่า 20 วัน
             let createdDate = new Date(currentUser.createdAt || Date.now());
             let daysOld = (Date.now() - createdDate.getTime()) / (1000 * 60 * 60 * 24);
             if (daysOld < 20) {
@@ -778,6 +780,7 @@
             if(data.success) {
                 xoRoomId = data.roomId;
                 xoPlayerSymbol = 'X';
+                document.getElementById('btn-close-room').classList.remove('hidden');
                 enterXOBoard();
             }
         }
@@ -798,8 +801,22 @@
             }
             xoRoomId = inputId;
             xoPlayerSymbol = 'O';
+            document.getElementById('btn-close-room').classList.add('hidden');
             document.getElementById('room-list-modal').classList.add('hidden');
             enterXOBoard();
+        }
+
+        async function closeXORoom() {
+            if(!xoRoomId || xoPlayerSymbol !== 'X') return;
+            if(!confirm("คุณต้องการปิดห้องนี้ใช่หรือไม่? ผู้เล่นทั้งหมดจะถูกเตะออก")) return;
+
+            await fetch('/api/xo/close', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ roomId: xoRoomId })
+            });
+            leaveXORoom();
+            alert("🔒 ปิดห้องเรียบร้อยแล้ว");
         }
 
         async function openRoomListModal() {
@@ -850,7 +867,17 @@
             try {
                 let res = await fetch(`/api/xo/state?roomId=${xoRoomId}`);
                 let data = await res.json();
-                if(!data.success) return;
+                
+                if(!data.success || data.closed) {
+                    clearInterval(xoPollTimer);
+                    if(isVoiceActive) toggleVoiceChat();
+                    xoRoomId = null;
+                    xoPlayerSymbol = null;
+                    document.getElementById('xo-game-board-panel').classList.add('hidden');
+                    document.getElementById('xo-lobby').classList.remove('hidden');
+                    alert("⚠️ ห้องนี้โดนปิดแล้ว");
+                    return;
+                }
 
                 const room = data.room;
 
@@ -909,7 +936,6 @@
                     }
                 }
 
-                // อัปเดตข้อความแชท
                 let chatBox = document.getElementById('room-chat-box');
                 chatBox.innerHTML = '';
                 if(room.chats && room.chats.length > 0) {
@@ -964,27 +990,115 @@
             }
         }
 
-        function toggleVoiceChat() {
-            isVoiceActive = !isVoiceActive;
+        // ==================== ระบบไมค์ Real-time (WebRTC) ====================
+        let localStream = null;
+        let peerConnection = null;
+        let remoteAudio = new Audio();
+        remoteAudio.autoplay = true;
+
+        const servers = {
+            iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun1.l.google.com:19302' }
+            ]
+        };
+
+        async function toggleVoiceChat() {
             let btn = document.getElementById('mic-toggle-btn');
-            if(isVoiceActive) {
-                btn.className = "bg-green-600 hover:bg-green-500 text-white px-3 py-1 rounded-xl text-[11px] transition animate-pulse";
-                btn.innerText = "🎙️ เปิดไมค์พูดคุย (กำลังเปิดใช้งาน)";
+            
+            if (!isVoiceActive) {
+                try {
+                    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+                    isVoiceActive = true;
+                    
+                    btn.className = "bg-green-600 hover:bg-green-500 text-white px-3 py-1 rounded-xl text-[11px] transition animate-pulse";
+                    btn.innerText = "🎙️ ปิดไมค์ (กำลังพูดคุย)";
+
+                    setupWebRTCConnection();
+                } catch (err) {
+                    alert("⚠️ ไม่สามารถเข้าถึงไมโครโฟนได้ กรุณาตรวจสอบการอนุญาตบนเบราว์เซอร์");
+                    console.error(err);
+                }
             } else {
+                if (localStream) {
+                    localStream.getTracks().forEach(track => track.stop());
+                }
+                if (peerConnection) {
+                    peerConnection.close();
+                    peerConnection = null;
+                }
+                isVoiceActive = false;
                 btn.className = "bg-pink-600 hover:bg-pink-500 text-white px-3 py-1 rounded-xl text-[11px] transition";
                 btn.innerText = "🎙️ เปิดไมค์พูดคุย (ปิดอยู่)";
             }
         }
 
+        async function setupWebRTCConnection() {
+            peerConnection = new RTCPeerConnection(servers);
+
+            localStream.getTracks().forEach(track => {
+                peerConnection.addTrack(track, localStream);
+            });
+
+            peerConnection.ontrack = (event) => {
+                remoteAudio.srcObject = event.streams[0];
+            };
+
+            peerConnection.onicecandidate = (event) => {
+                if (event.candidate) {
+                    sendSignal({ type: 'candidate', candidate: event.candidate });
+                }
+            };
+
+            if (xoPlayerSymbol === 'X') {
+                let offer = await peerConnection.createOffer();
+                await peerConnection.setLocalDescription(offer);
+                sendSignal({ type: 'offer', sdp: offer });
+            }
+
+            setInterval(pollSignaling, 2000);
+        }
+
+        async function sendSignal(signalData) {
+            if (!xoRoomId) return;
+            await fetch('/api/xo/signal', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ roomId: xoRoomId, senderSymbol: xoPlayerSymbol, signal: signalData })
+            });
+        }
+
+        async function pollSignaling() {
+            if (!isVoiceActive || !xoRoomId || !peerConnection) return;
+            try {
+                let res = await fetch(`/api/xo/get-signal?roomId=${xoRoomId}&symbol=${xoPlayerSymbol}`);
+                let data = await res.json();
+                if (data.success && data.signal) {
+                    let signal = data.signal;
+                    if (signal.type === 'offer' && xoPlayerSymbol === 'O') {
+                        await peerConnection.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+                        let answer = await peerConnection.createAnswer();
+                        await peerConnection.setLocalDescription(answer);
+                        sendSignal({ type: 'answer', sdp: answer });
+                    } else if (signal.type === 'answer' && xoPlayerSymbol === 'X') {
+                        await peerConnection.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+                    } else if (signal.type === 'candidate') {
+                        await peerConnection.addIceCandidate(new RTCIceCandidate(signal.candidate));
+                    }
+                }
+            } catch (e) {
+                console.log("Signaling sync error");
+            }
+        }
+
         function leaveXORoom() {
             if(xoPollTimer) clearInterval(xoPollTimer);
+            if(isVoiceActive) toggleVoiceChat();
             xoRoomId = null;
             xoPlayerSymbol = null;
             document.getElementById('xo-game-board-panel').classList.add('hidden');
             document.getElementById('xo-lobby').classList.remove('hidden');
         }
-
-        // =======================================================
 
         function redeemTime(timeStr, cost) {
             if (currentUser.score < cost) {

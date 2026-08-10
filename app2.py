@@ -470,7 +470,10 @@ main_content = """<!DOCTYPE html>
                                 <span id="xo-current-room-id" class="text-base font-extrabold text-pink-300 tracking-wider">------</span>
                             </div>
                             <div id="xo-turn-status" class="text-xs font-bold text-yellow-300 animate-pulse">⏳ กำลังรอผู้เล่นอีกคนเข้ามา...</div>
-                            <button onclick="leaveXORoom()" class="bg-red-500/20 hover:bg-red-500/40 text-red-300 px-3 py-1.5 rounded-xl text-xs transition">❌ ออกจากห้อง</button>
+                            <div class="flex gap-2">
+                                <button id="btn-close-room" onclick="closeXORoom()" class="hidden bg-red-600/30 hover:bg-red-600/50 text-red-300 border border-red-500/40 px-3 py-1.5 rounded-xl text-xs transition">🔒 ปิดห้อง</button>
+                                <button onclick="leaveXORoom()" class="bg-red-500/20 hover:bg-red-500/40 text-red-300 px-3 py-1.5 rounded-xl text-xs transition">❌ ออกจากห้อง</button>
+                            </div>
                         </div>
 
                         <!-- แสดงรายชื่อผู้เล่นในห้องพร้อมแถบเน็ตและเลขปิง -->
@@ -1059,7 +1062,6 @@ main_content = """<!DOCTYPE html>
         let isVoiceActive = false;
 
         async function createXORoom() {
-            // ตรวจสอบอายุบัญชีต้องมากกว่า 20 วัน
             let createdDate = new Date(currentUser.createdAt || Date.now());
             let daysOld = (Date.now() - createdDate.getTime()) / (1000 * 60 * 60 * 24);
             if (daysOld < 20) {
@@ -1076,6 +1078,7 @@ main_content = """<!DOCTYPE html>
             if(data.success) {
                 xoRoomId = data.roomId;
                 xoPlayerSymbol = 'X';
+                document.getElementById('btn-close-room').classList.remove('hidden');
                 enterXOBoard();
             }
         }
@@ -1096,8 +1099,22 @@ main_content = """<!DOCTYPE html>
             }
             xoRoomId = inputId;
             xoPlayerSymbol = 'O';
+            document.getElementById('btn-close-room').classList.add('hidden');
             document.getElementById('room-list-modal').classList.add('hidden');
             enterXOBoard();
+        }
+
+        async function closeXORoom() {
+            if(!xoRoomId || xoPlayerSymbol !== 'X') return;
+            if(!confirm("คุณต้องการปิดห้องนี้ใช่หรือไม่? ผู้เล่นทั้งหมดจะถูกเตะออก")) return;
+
+            await fetch('/api/xo/close', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ roomId: xoRoomId })
+            });
+            leaveXORoom();
+            alert("🔒 ปิดห้องเรียบร้อยแล้ว");
         }
 
         async function openRoomListModal() {
@@ -1148,7 +1165,17 @@ main_content = """<!DOCTYPE html>
             try {
                 let res = await fetch(`/api/xo/state?roomId=${xoRoomId}`);
                 let data = await res.json();
-                if(!data.success) return;
+                
+                if(!data.success || data.closed) {
+                    clearInterval(xoPollTimer);
+                    if(isVoiceActive) toggleVoiceChat();
+                    xoRoomId = null;
+                    xoPlayerSymbol = null;
+                    document.getElementById('xo-game-board-panel').classList.add('hidden');
+                    document.getElementById('xo-lobby').classList.remove('hidden');
+                    alert("⚠️ ห้องนี้โดนปิดแล้ว");
+                    return;
+                }
 
                 const room = data.room;
 
@@ -1207,7 +1234,6 @@ main_content = """<!DOCTYPE html>
                     }
                 }
 
-                // อัปเดตข้อความแชท
                 let chatBox = document.getElementById('room-chat-box');
                 chatBox.innerHTML = '';
                 if(room.chats && room.chats.length > 0) {
@@ -1262,27 +1288,115 @@ main_content = """<!DOCTYPE html>
             }
         }
 
-        function toggleVoiceChat() {
-            isVoiceActive = !isVoiceActive;
+        // ==================== ระบบไมค์ Real-time (WebRTC) ====================
+        let localStream = null;
+        let peerConnection = null;
+        let remoteAudio = new Audio();
+        remoteAudio.autoplay = true;
+
+        const servers = {
+            iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun1.l.google.com:19302' }
+            ]
+        };
+
+        async function toggleVoiceChat() {
             let btn = document.getElementById('mic-toggle-btn');
-            if(isVoiceActive) {
-                btn.className = "bg-green-600 hover:bg-green-500 text-white px-3 py-1 rounded-xl text-[11px] transition animate-pulse";
-                btn.innerText = "🎙️ เปิดไมค์พูดคุย (กำลังเปิดใช้งาน)";
+            
+            if (!isVoiceActive) {
+                try {
+                    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+                    isVoiceActive = true;
+                    
+                    btn.className = "bg-green-600 hover:bg-green-500 text-white px-3 py-1 rounded-xl text-[11px] transition animate-pulse";
+                    btn.innerText = "🎙️ ปิดไมค์ (กำลังพูดคุย)";
+
+                    setupWebRTCConnection();
+                } catch (err) {
+                    alert("⚠️ ไม่สามารถเข้าถึงไมโครโฟนได้ กรุณาตรวจสอบการอนุญาตบนเบราว์เซอร์");
+                    console.error(err);
+                }
             } else {
+                if (localStream) {
+                    localStream.getTracks().forEach(track => track.stop());
+                }
+                if (peerConnection) {
+                    peerConnection.close();
+                    peerConnection = null;
+                }
+                isVoiceActive = false;
                 btn.className = "bg-pink-600 hover:bg-pink-500 text-white px-3 py-1 rounded-xl text-[11px] transition";
                 btn.innerText = "🎙️ เปิดไมค์พูดคุย (ปิดอยู่)";
             }
         }
 
+        async function setupWebRTCConnection() {
+            peerConnection = new RTCPeerConnection(servers);
+
+            localStream.getTracks().forEach(track => {
+                peerConnection.addTrack(track, localStream);
+            });
+
+            peerConnection.ontrack = (event) => {
+                remoteAudio.srcObject = event.streams[0];
+            };
+
+            peerConnection.onicecandidate = (event) => {
+                if (event.candidate) {
+                    sendSignal({ type: 'candidate', candidate: event.candidate });
+                }
+            };
+
+            if (xoPlayerSymbol === 'X') {
+                let offer = await peerConnection.createOffer();
+                await peerConnection.setLocalDescription(offer);
+                sendSignal({ type: 'offer', sdp: offer });
+            }
+
+            setInterval(pollSignaling, 2000);
+        }
+
+        async function sendSignal(signalData) {
+            if (!xoRoomId) return;
+            await fetch('/api/xo/signal', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ roomId: xoRoomId, senderSymbol: xoPlayerSymbol, signal: signalData })
+            });
+        }
+
+        async function pollSignaling() {
+            if (!isVoiceActive || !xoRoomId || !peerConnection) return;
+            try {
+                let res = await fetch(`/api/xo/get-signal?roomId=${xoRoomId}&symbol=${xoPlayerSymbol}`);
+                let data = await res.json();
+                if (data.success && data.signal) {
+                    let signal = data.signal;
+                    if (signal.type === 'offer' && xoPlayerSymbol === 'O') {
+                        await peerConnection.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+                        let answer = await peerConnection.createAnswer();
+                        await peerConnection.setLocalDescription(answer);
+                        sendSignal({ type: 'answer', sdp: answer });
+                    } else if (signal.type === 'answer' && xoPlayerSymbol === 'X') {
+                        await peerConnection.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+                    } else if (signal.type === 'candidate') {
+                        await peerConnection.addIceCandidate(new RTCIceCandidate(signal.candidate));
+                    }
+                }
+            } catch (e) {
+                console.log("Signaling sync error");
+            }
+        }
+
         function leaveXORoom() {
             if(xoPollTimer) clearInterval(xoPollTimer);
+            if(isVoiceActive) toggleVoiceChat();
             xoRoomId = null;
             xoPlayerSymbol = null;
             document.getElementById('xo-game-board-panel').classList.add('hidden');
             document.getElementById('xo-lobby').classList.remove('hidden');
         }
-
-        // =======================================================
 
         function redeemTime(timeStr, cost) {
             if (currentUser.score < cost) {
@@ -1543,7 +1657,6 @@ with open("index.html", "w", encoding="utf-8") as f:
 with open("main.html", "w", encoding="utf-8") as f:
     f.write(main_content)
 
-# ฟังก์ชันตรวจสอบผลเกม XO และรีเซ็ตกระดานอัตโนมัติเมื่อเสมอ
 def check_xo_winner(board):
     lines = [
         [0, 1, 2], [3, 4, 5], [6, 7, 8], # แนวนอน
@@ -1586,7 +1699,7 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-type", "application/json; charset=utf-8")
             self.end_headers()
-            rooms_list = [{"id": r_id, "host": r["host"], "guest": r["guest"]} for r_id, r in XO_ROOMS.items() if r["status"] == "waiting"]
+            rooms_list = [{"id": r_id, "host": r["host"], "guest": r["guest"]} for r_id, r in XO_ROOMS.items() if r["status"] != "closed"]
             self.wfile.write(json.dumps({"success": True, "rooms": rooms_list}, ensure_ascii=False).encode('utf-8'))
             return
 
@@ -1599,6 +1712,10 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
             
             if room_id in XO_ROOMS:
                 room = XO_ROOMS[room_id]
+                if room.get("status") == "closed":
+                    self.wfile.write(json.dumps({"success": True, "closed": True}, ensure_ascii=False).encode('utf-8'))
+                    return
+
                 if room.get("winner") == "draw":
                     room["board"] = ["", "", "", "", "", "", "", "", ""]
                     room["status"] = "playing"
@@ -1607,7 +1724,28 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
 
                 self.wfile.write(json.dumps({"success": True, "room": room}, ensure_ascii=False).encode('utf-8'))
             else:
-                self.wfile.write(json.dumps({"success": False, "message": "ไม่พบห้องนี้"}, ensure_ascii=False).encode('utf-8'))
+                self.wfile.write(json.dumps({"success": True, "closed": True}, ensure_ascii=False).encode('utf-8'))
+            return
+
+        elif parsed_url.path == '/api/xo/get-signal':
+            query = urllib.parse.parse_qs(parsed_url.query)
+            room_id = query.get('roomId', [''])[0]
+            my_symbol = query.get('symbol', [''])[0]
+
+            signal_to_return = None
+            if room_id in XO_ROOMS:
+                room = XO_ROOMS[room_id]
+                if my_symbol == 'X':
+                    signal_to_return = room.get('host_signal')
+                    room['host_signal'] = None
+                else:
+                    signal_to_return = room.get('guest_signal')
+                    room['guest_signal'] = None
+
+            self.send_response(200)
+            self.send_header("Content-type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps({"success": True, "signal": signal_to_return}, ensure_ascii=False).encode('utf-8'))
             return
 
         super().do_GET()
@@ -1707,7 +1845,9 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
                 "turn": "X",
                 "status": "waiting",
                 "winner": None,
-                "chats": []
+                "chats": [],
+                "host_signal": None,
+                "guest_signal": None
             }
             response = {"success": True, "roomId": room_id}
             self.send_response(200)
@@ -1733,15 +1873,43 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(json.dumps(response, ensure_ascii=False).encode('utf-8'))
 
+        elif self.path == '/api/xo/close':
+            room_id = data.get('roomId')
+            if room_id in XO_ROOMS:
+                XO_ROOMS[room_id]['status'] = 'closed'
+            response = {"success": True}
+            self.send_response(200)
+            self.send_header("Content-type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps(response, ensure_ascii=False).encode('utf-8'))
+
+        elif self.path == '/api/xo/signal':
+            room_id = data.get('roomId')
+            sender_symbol = data.get('senderSymbol')
+            signal_data = data.get('signal')
+
+            if room_id in XO_ROOMS:
+                room = XO_ROOMS[room_id]
+                if sender_symbol == 'X':
+                    room['guest_signal'] = signal_data
+                else:
+                    room['host_signal'] = signal_data
+                response = {"success": True}
+            else:
+                response = {"success": False, "message": "ไม่พบห้อง"}
+
+            self.send_response(200)
+            self.send_header("Content-type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps(response, ensure_ascii=False).encode('utf-8'))
+
         elif self.path == '/api/xo/chat':
             room_id = data.get('roomId')
             sender = data.get('sender')
             message = data.get('message', '')
 
-            # ตรวจสอบคำหยาบ
             has_bad_word = any(bw in message for bw in BAD_WORDS)
             if has_bad_word:
-                # ค้นหา user ใน DB เพื่อเช็คและอัปเดตจำนวนครั้งที่พิมพ์คำหยาบ
                 target_user = None
                 for u in users:
                     if u.get('username') == sender:
