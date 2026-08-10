@@ -5,7 +5,7 @@
             "email": "fpspor44@gmail.com",
             "pass": "1234",
             "avatar": "https://s1.zerochan.net/Chou.Kaguya-hime.600.4652963.jpg",
-            "score": 4859,
+            "score": 4889,
             "playtime": 0,
             "checkinDay": 2,
             "lastCheckinTime": 1786027292249,
@@ -22,10 +22,11 @@
             "sessionStart": 1786026963719,
             "totalPlaytimeSec": 0,
             "language": "th",
-            "streak": 0
+            "streak": 0,
+            "badWordWarnings": 0
         }
     ],
     "online_ips": {
-        "127.0.0.1": 1786343730.552937
+        "127.0.0.1": 1786346332.5976684
     }
 }

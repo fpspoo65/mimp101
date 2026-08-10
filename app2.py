@@ -12,8 +12,11 @@ PORT = int(os.environ.get("PORT", 8080))
 Directory = "."
 DB_FILE = "database.json"
 
-# ความจำสำหรับห้องเกม XO ชั่วคราวบน Server
+# ความจำสำหรับห้องเกม XO และแชทชั่วคราวบน Server
 XO_ROOMS = {}
+
+# รายการคำหยาบสำหรับระบบกรองคำพูด
+BAD_WORDS = ["1", "2", "3", "ไอสัส", "ควย", "เย็ด", "มึง", "กู", "สัตว์", "เหี้ย", "EIEI_BAD"]
 
 def load_database():
     if os.path.exists(DB_FILE):
@@ -421,7 +424,7 @@ main_content = """<!DOCTYPE html>
                         <div onclick="openItemSearch()" class="bg-black/40 border border-pink-500/30 p-5 rounded-2xl cursor-pointer hover:bg-pink-950/30 transition">
                             <div class="text-3xl mb-2">🔍</div>
                             <h3 class="font-bold text-base text-pink-300" data-i18n="act_search_title">ค้นหาของ</h3>
-                            <p class="text-xs text-gray-400" data-i18n="act_search_desc">สุ่มกล่องสมบัติ (ลุ้นรับแต้ม หรือโดนลด 3 แต้ม!)</p>
+                            <p class="text-xs text-gray-400" data-i18n="act_search_desc">สุ่มกล่องสมบัติ (ลุ้นรับแต้ม หรือโดนลด 10 แต้ม!)</p>
                         </div>
                         <div onclick="openGachaModal()" class="bg-black/40 border border-pink-500/30 p-5 rounded-2xl cursor-pointer hover:bg-pink-950/30 transition">
                             <div class="text-3xl mb-2">📦</div>
@@ -437,22 +440,25 @@ main_content = """<!DOCTYPE html>
                 <div class="glass-panel p-6 rounded-3xl neon-glow-card space-y-6">
                     <div class="text-center">
                         <h2 class="text-2xl md:text-3xl font-extrabold neon-text">🎮 เกม XO ออนไลน์ 2 คน</h2>
-                        <p class="text-gray-300 text-xs mt-1">สร้างห้องแล้วส่ง Room ID ให้เพื่อน หรือกรอก Room ID เพื่อดวลกันแบบ Realtime!</p>
+                        <p class="text-gray-300 text-xs mt-1">สร้างห้อง (บัญชีต้องมีอายุเกิน 20 วัน), ดูห้องทั้งหมดเพื่อเข้าร่วม หรือกรอก Room ID ได้ทันที!</p>
                     </div>
 
-                    <!-- เมนูสร้าง/เข้าร่วมห้อง -->
+                    <!-- เมนูสร้าง/เข้าร่วมห้อง / ดูห้องทั้งหมด -->
                     <div id="xo-lobby" class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div class="bg-black/50 border border-pink-500/30 p-5 rounded-2xl space-y-3 text-center">
                             <div class="text-3xl">🏠</div>
-                            <h3 class="font-bold text-pink-300 text-sm">สร้างห้องใหม่</h3>
-                            <p class="text-xs text-gray-400">เป็นโฮสต์สร้างห้องแล้วรับ Room ID เพื่อชวนเพื่อน</p>
+                            <h3 class="font-bold text-pink-300 text-sm">สร้างห้องใหม่ (อายุบัญชีต้อง &gt; 20 วัน)</h3>
+                            <p class="text-xs text-gray-400">สร้างห้องแล้วรอเพื่อนจอยอัตโนมัติ</p>
                             <button onclick="createXORoom()" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2.5 rounded-xl text-xs transition">✨ สร้างห้องเล่นเกม</button>
                         </div>
                         <div class="bg-black/50 border border-pink-500/30 p-5 rounded-2xl space-y-3 text-center">
                             <div class="text-3xl">🔑</div>
-                            <h3 class="font-bold text-purple-300 text-sm">เข้าร่วมห้องเพื่อน</h3>
-                            <input id="xo-join-id" type="text" placeholder="กรอก ROOM ID ตัวอย่าง: 123456" class="w-full bg-black/80 border border-pink-500/40 rounded-xl px-3 py-2 text-xs text-center text-white focus:outline-none">
-                            <button onclick="joinXORoom()" class="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-2.5 rounded-xl text-xs transition">🚀 เข้าสู่ห้องเกม</button>
+                            <h3 class="font-bold text-purple-300 text-sm">เข้าร่วมห้องเพื่อน / ดูห้องทั้งหมด</h3>
+                            <div class="flex gap-2">
+                                <input id="xo-join-id" type="text" placeholder="ROOM ID" class="w-2/3 bg-black/80 border border-pink-500/40 rounded-xl px-3 py-2 text-xs text-center text-white focus:outline-none">
+                                <button onclick="joinXORoom()" class="w-1/3 bg-purple-600 hover:bg-purple-500 text-white font-bold py-2 rounded-xl text-xs transition">🚀 เข้า</button>
+                            </div>
+                            <button onclick="openRoomListModal()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 rounded-xl text-xs transition">📋 ดูห้องทั้งหมด (Room List)</button>
                         </div>
                     </div>
 
@@ -492,7 +498,7 @@ main_content = """<!DOCTYPE html>
                         </div>
 
                         <!-- กระดาน XO 3x3 -->
-                        <div class="grid grid-cols-3 gap-3 max-w-xs mx-auto my-6">
+                        <div class="grid grid-cols-3 gap-3 max-w-xs mx-auto my-4">
                             <button onclick="makeXOMove(0)" id="xo-cell-0" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
                             <button onclick="makeXOMove(1)" id="xo-cell-1" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
                             <button onclick="makeXOMove(2)" id="xo-cell-2" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
@@ -502,6 +508,21 @@ main_content = """<!DOCTYPE html>
                             <button onclick="makeXOMove(6)" id="xo-cell-6" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
                             <button onclick="makeXOMove(7)" id="xo-cell-7" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
                             <button onclick="makeXOMove(8)" id="xo-cell-8" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                        </div>
+
+                        <!-- ระบบแชทพิมพ์คุยกัน & ระบบไมค์ -->
+                        <div class="bg-black/60 border border-pink-500/30 p-4 rounded-2xl space-y-3">
+                            <div class="flex justify-between items-center">
+                                <h3 class="font-bold text-xs text-pink-300">💬 แชทพูดคุยภายในห้อง & ระบบไมค์เสียง</h3>
+                                <button onclick="toggleVoiceChat()" id="mic-toggle-btn" class="bg-pink-600 hover:bg-pink-500 text-white px-3 py-1 rounded-xl text-[11px] transition">🎙️ เปิดไมค์พูดคุย (ปิดอยู่)</button>
+                            </div>
+                            <div id="room-chat-box" class="h-32 bg-black/80 border border-pink-500/20 rounded-xl p-3 overflow-y-auto space-y-1 text-xs text-gray-200">
+                                <div class="text-gray-500 italic">ยินดีต้อนรับสู่ห้องแชทเกม XO...</div>
+                            </div>
+                            <div class="flex gap-2">
+                                <input id="room-chat-input" type="text" placeholder="พิมพ์ข้อความคุยกัน (ระวังคำหยาบ ระบบมีบทลงโทษ!)..." class="flex-grow bg-black/80 border border-pink-500/40 rounded-xl px-3 py-2 text-xs text-white focus:outline-none">
+                                <button onclick="sendRoomChat()" class="bg-pink-600 hover:bg-pink-500 text-white font-bold px-4 py-2 rounded-xl text-xs transition">📤 ส่ง</button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -622,12 +643,26 @@ main_content = """<!DOCTYPE html>
         </main>
     </div>
 
-    <!-- MODAL: แจ้งเตือนการแบนระบบออโต้คลิก -->
+    <!-- MODAL: ดูห้องทั้งหมด (Room List Modal) -->
+    <div id="room-list-modal" class="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4 hidden">
+        <div class="glass-panel p-6 rounded-3xl w-full max-w-lg space-y-4 border border-pink-500/50">
+            <div class="flex justify-between items-center pb-2 border-b border-pink-500/30">
+                <h3 class="font-extrabold text-pink-300 text-base">📋 รายชื่อห้องเกม XO ทั้งหมด</h3>
+                <button onclick="document.getElementById('room-list-modal').classList.add('hidden')" class="text-xs text-gray-400 hover:text-white">❌ ปิด</button>
+            </div>
+            <div id="room-list-container" class="space-y-2 max-h-60 overflow-y-auto">
+                <div class="text-center text-xs text-gray-400 py-4">กำลังโหลดรายชื่อห้อง...</div>
+            </div>
+            <button onclick="fetchRoomList()" class="w-full bg-pink-600/30 hover:bg-pink-600/50 text-pink-200 border border-pink-500/40 py-2 rounded-xl text-xs transition">🔄 รีเฟรชรายชื่อห้อง</button>
+        </div>
+    </div>
+
+    <!-- MODAL: แจ้งเตือนการแบนระบบออโต้คลิกหรือคำหยาบ -->
     <div id="autoclick-ban-modal" class="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4 hidden">
         <div class="glass-panel p-8 rounded-3xl w-full max-w-md text-center space-y-4 border border-red-500">
             <div class="text-5xl">🚨</div>
-            <h3 class="font-extrabold text-red-400 text-xl">ตรวจพบการใช้ออโต้คลิก (Auto-Clicker)</h3>
-            <p id="autoclick-ban-reason" class="text-xs text-gray-300">ระบบตรวจพบการคลิกที่รัวและผิดปกติอย่างต่อเนื่อง บทลงโทษ: บัญชีของคุณถูกแบนถาวร / ถูกหักแต้มเรียบร้อยแล้ว!</p>
+            <h3 id="ban-modal-title" class="font-extrabold text-red-400 text-xl">แจ้งเตือนระบบความปลอดภัย</h3>
+            <p id="autoclick-ban-reason" class="text-xs text-gray-300">บัญชีของคุณถูกระงับการใช้งาน</p>
             <button onclick="logout()" class="w-full bg-red-600 hover:bg-red-500 text-white font-bold py-3 rounded-xl text-xs transition">🚪 ออกจากระบบ</button>
         </div>
     </div>
@@ -728,7 +763,7 @@ main_content = """<!DOCTYPE html>
                 act_quiz_title: "ตอบคำถามสุดปั่น",
                 act_quiz_desc: "200 คำถามต่อวัน ถูก +5 PTS, ผิด -5 PTS",
                 act_search_title: "ค้นหาของ",
-                act_search_desc: "สุ่มกล่องสมบัติ (ลุ้นรับแต้ม หรือโดนลด 3 แต้ม!)",
+                act_search_desc: "สุ่มกล่องสมบัติ (ลุ้นรับแต้ม หรือโดนลด 10 แต้ม!)",
                 act_gacha_title: "มินิเกมสุ่มของ (สุ่มการ์ด)",
                 act_gacha_desc: "สุ่มการ์ดทอง, ปกติ, หรือการ์ดลดแต้ม!",
                 support_title: "สนับสนุนผู้พัฒนา (Support Us)",
@@ -778,7 +813,7 @@ main_content = """<!DOCTYPE html>
                 act_quiz_title: "Troll Trivia Quiz",
                 act_quiz_desc: "200 questions daily: Correct +5 PTS, Wrong -5 PTS",
                 act_search_title: "Item Search",
-                act_search_desc: "Random treasure box (win points or lose 3 points!)",
+                act_search_desc: "Random treasure box (win points or lose 10 points!)",
                 act_gacha_title: "Gacha Card Minigame",
                 act_gacha_desc: "Roll for gold cards, normal cards, or penalty cards!",
                 support_title: "Support Us",
@@ -828,7 +863,7 @@ main_content = """<!DOCTYPE html>
                 act_quiz_title: "おもしろクイズ",
                 act_quiz_desc: "毎日200問：正解 +5 PTS、不正解 -5 PTS",
                 act_search_title: "アイテム探し",
-                act_search_desc: "宝箱をランダムオープン（ポイント獲得 or -3ポイント！）",
+                act_search_desc: "宝箱をランダムオープン（ポイント獲得 or -10ポイント！）",
                 act_gacha_title: "ガチャカードミニゲーム",
                 act_gacha_desc: "ゴールドカード、通常カード、ペナルティカードを引こう！",
                 support_title: "開発者支援 (Support Us)",
@@ -895,7 +930,7 @@ main_content = """<!DOCTYPE html>
             currentUser = JSON.parse(localStorage.getItem('current_logged_user'));
             if (!currentUser) { window.location.href = 'index.html'; return; }
             if (currentUser.isBanned) {
-                triggerAutoClickerBan("บัญชีนี้ถูกแบนถาวรเนื่องจากตรวจพบการใช้งานออโต้คลิกก่อนหน้านี้");
+                triggerAutoClickerBan("บัญชีนี้ถูกแบนเนื่องจากทำผิดกฎระบบ (เช่น ใช้คำหยาบเกินกำหนด หรือใช้ออโต้คลิก)");
                 return;
             }
             if (currentUser.score === undefined) currentUser.score = 0;
@@ -903,11 +938,12 @@ main_content = """<!DOCTYPE html>
             if (currentUser.totalPlaytimeSec === undefined) currentUser.totalPlaytimeSec = 0;
             if (currentUser.checkinDay === undefined) currentUser.checkinDay = 1;
             if (currentUser.lastCheckinTime === undefined) currentUser.lastCheckinTime = 0;
-            if (!currentUser.createdAt) currentUser.createdAt = new Date().toLocaleString('th-TH');
+            if (!currentUser.createdAt) currentUser.createdAt = new Date().toISOString();
             if (!currentUser.avatar) currentUser.avatar = 'https://s1.zerochan.net/Chou.Kaguya-hime.600.4652963.jpg';
             if (!currentUser.language) currentUser.language = 'th';
             if (!currentUser.answeredQuestions) currentUser.answeredQuestions = [];
             if (!currentUser.lastQuizDate) currentUser.lastQuizDate = "";
+            if (currentUser.badWordWarnings === undefined) currentUser.badWordWarnings = 0;
 
             applyLanguage(currentUser.language);
             updateProfileUI();
@@ -924,11 +960,8 @@ main_content = """<!DOCTYPE html>
                 if(!currentUser || currentUser.isBanned) return;
                 const now = Date.now();
                 clickTimestamps.push(now);
-                
-                // ตรวจสอบคลิกย้อนหลังในระยะเวลา 1 วินาที (1000 มิลลิวินาที)
                 clickTimestamps = clickTimestamps.filter(t => now - t < 1000);
 
-                // หากคลิกมากกว่า 12 ครั้งใน 1 วินาที ถือว่าใช้ออโต้คลิกผิดปกติ
                 if (clickTimestamps.length > 12) {
                     handleAutoClickerDetected();
                 }
@@ -938,20 +971,8 @@ main_content = """<!DOCTYPE html>
         async function handleAutoClickerDetected() {
             if (!currentUser || currentUser.isBanned) return;
             currentUser.isBanned = true;
-            
-            // สุ่มลงโทษ: หักแต้มระหว่าง 100 ถึง 2000 แต้ม หรือแบนถาวร
-            const penaltyType = Math.random();
-            let penaltyMsg = "";
-            if (penaltyType < 0.5) {
-                const deductPoints = Math.floor(Math.random() * 1901) + 100; // 100 - 2000 แต้ม
-                currentUser.score = Math.max(0, currentUser.score - deductPoints);
-                penaltyMsg = `ระบบตรวจพบการกดคลิกรัวผิดปกติ (Auto-Clicker)! ทำการหักแต้มคุณ ${deductPoints} แต้ม และระงับการใช้งานชั่วคราว`;
-            } else {
-                penaltyMsg = `ระบบตรวจพบการใช้ออโต้คลิก (Auto-Clicker) อย่างชัดเจน! บทลงโทษ: บัญชีของคุณถูกแบนถาวร`;
-            }
-
             await saveUserSession();
-            triggerAutoClickerBan(penaltyMsg);
+            triggerAutoClickerBan("ระบบตรวจพบการใช้ออโต้คลิก (Auto-Clicker)! บัญชีของคุณถูกแบนถาวร");
         }
 
         function triggerAutoClickerBan(reason) {
@@ -1035,8 +1056,17 @@ main_content = """<!DOCTYPE html>
         let xoRoomId = null;
         let xoPlayerSymbol = null;
         let xoPollTimer = null;
+        let isVoiceActive = false;
 
         async function createXORoom() {
+            // ตรวจสอบอายุบัญชีต้องมากกว่า 20 วัน
+            let createdDate = new Date(currentUser.createdAt || Date.now());
+            let daysOld = (Date.now() - createdDate.getTime()) / (1000 * 60 * 60 * 24);
+            if (daysOld < 20) {
+                alert(`⚠️ บัญชีของคุณมีอายุเพียง ${Math.floor(daysOld)} วัน ไม่สามารถสร้างห้องได้ (ระบบกำหนดต้องมีอายุบัญชีเกิน 20 วันขึ้นไป แต่ยังสามารถเข้าไปจอยห้องคนอื่นได้)`);
+                return;
+            }
+
             let res = await fetch('/api/xo/create', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -1050,9 +1080,9 @@ main_content = """<!DOCTYPE html>
             }
         }
 
-        async function joinXORoom() {
-            let inputId = document.getElementById('xo-join-id').value.trim();
-            if(!inputId) { alert('⚠️ กรุณากรอก ROOM ID'); return; }
+        async function joinXORoom(specificId = null) {
+            let inputId = specificId || document.getElementById('xo-join-id').value.trim();
+            if(!inputId) { alert('⚠️ กรุณากรอก ROOM ID หรือเลือกห้องจากรายการ'); return; }
 
             let res = await fetch('/api/xo/join', {
                 method: 'POST',
@@ -1066,7 +1096,41 @@ main_content = """<!DOCTYPE html>
             }
             xoRoomId = inputId;
             xoPlayerSymbol = 'O';
+            document.getElementById('room-list-modal').classList.add('hidden');
             enterXOBoard();
+        }
+
+        async function openRoomListModal() {
+            document.getElementById('room-list-modal').classList.remove('hidden');
+            await fetchRoomList();
+        }
+
+        async function fetchRoomList() {
+            try {
+                let res = await fetch('/api/xo/rooms');
+                let data = await res.json();
+                let container = document.getElementById('room-list-container');
+                container.innerHTML = '';
+                if(!data.success || data.rooms.length === 0) {
+                    container.innerHTML = '<div class="text-center text-xs text-gray-400 py-4">ยังไม่มีห้องที่เปิดอยู่ในขณะนี้</div>';
+                    return;
+                }
+                data.rooms.forEach(room => {
+                    let count = room.guest ? '2/2' : '1/2';
+                    let div = document.createElement('div');
+                    div.className = 'bg-black/60 border border-pink-500/30 p-3 rounded-xl flex justify-between items-center';
+                    div.innerHTML = `
+                        <div>
+                            <div class="text-xs font-bold text-pink-300">ห้อง: ${room.id} (โฮสต์: @${room.host})</div>
+                            <div class="text-[10px] text-gray-400">สถานะคนในห้อง: <span class="text-yellow-400 font-bold">${count}</span></div>
+                        </div>
+                        <button onclick="joinXORoom('${room.id}')" class="bg-pink-600 hover:bg-pink-500 text-white font-bold px-3 py-1.5 rounded-lg text-xs transition">เข้าร่วม</button>
+                    `;
+                    container.appendChild(div);
+                });
+            } catch(e) {
+                console.log("Error fetching rooms");
+            }
         }
 
         function enterXOBoard() {
@@ -1099,7 +1163,7 @@ main_content = """<!DOCTYPE html>
                     document.getElementById('xo-guest-ping').className = "text-green-400 font-mono font-bold";
                     document.getElementById('xo-guest-signal').innerText = "📶 ดีมาก";
                 } else {
-                    document.getElementById('xo-guest-name').innerText = "รอผู้เล่น...";
+                    document.getElementById('xo-guest-name').innerText = "รอผู้เล่น... (1/2)";
                     document.getElementById('xo-guest-ping').innerText = "-- ms";
                     document.getElementById('xo-guest-ping').className = "text-gray-400 font-mono font-bold";
                     document.getElementById('xo-guest-signal').innerText = "📶 --";
@@ -1115,7 +1179,7 @@ main_content = """<!DOCTYPE html>
 
                 let statusEl = document.getElementById('xo-turn-status');
                 if(room.status === 'waiting') {
-                    statusEl.innerText = `⏳ รอผู้เล่นอีกคน... (คุณคือสัญลักษณ์ ${xoPlayerSymbol})`;
+                    statusEl.innerText = `⏳ กำลังรอผู้เล่นอีกคน (1/2) เข้ามาจอย...`;
                 } else if(room.status === 'playing') {
                     if(room.turn === xoPlayerSymbol) {
                         statusEl.innerText = `✨ ตาของคุณเล่นแล้ว! (สัญลักษณ์ ${xoPlayerSymbol})`;
@@ -1142,6 +1206,18 @@ main_content = """<!DOCTYPE html>
                         saveUserSession(); updateProfileUI();
                     }
                 }
+
+                // อัปเดตข้อความแชท
+                let chatBox = document.getElementById('room-chat-box');
+                chatBox.innerHTML = '';
+                if(room.chats && room.chats.length > 0) {
+                    room.chats.forEach(c => {
+                        let msgDiv = document.createElement('div');
+                        msgDiv.innerHTML = `<span class="text-pink-300 font-bold">@${c.sender}:</span> <span class="text-gray-200">${c.message}</span>`;
+                        chatBox.appendChild(msgDiv);
+                    });
+                    chatBox.scrollTop = chatBox.scrollHeight;
+                }
             } catch(e) {
                 console.log("XO State Error");
             }
@@ -1159,6 +1235,42 @@ main_content = """<!DOCTYPE html>
                 pollXOState();
             } else if(data.message) {
                 alert('⚠️ ' + data.message);
+            }
+        }
+
+        async function sendRoomChat() {
+            let input = document.getElementById('room-chat-input');
+            let msg = input.value.trim();
+            if(!msg || !xoRoomId) return;
+
+            let res = await fetch('/api/xo/chat', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ roomId: xoRoomId, sender: currentUser.username, message: msg })
+            });
+            let data = await res.json();
+            if(data.success) {
+                input.value = '';
+                pollXOState();
+            } else if(data.banned) {
+                currentUser.isBanned = true;
+                saveUserSession();
+                triggerAutoClickerBan("คุณใช้คำหยาบคายซ้ำเป็นครั้งที่ 2! ระบบได้ทำการแบนบัญชีของคุณ 1 วันเรียบร้อยแล้ว");
+            } else if(data.warning) {
+                currentUser.badWordWarnings = 1;
+                alert("⚠️ คำเตือน: ระบบตรวจพบการใช้คำไม่เหมาะสม! หากคุณพิมพ์คำหยาบซ้ำอีกครั้ง บัญชีจะถูกแบนทันที 1 วัน");
+            }
+        }
+
+        function toggleVoiceChat() {
+            isVoiceActive = !isVoiceActive;
+            let btn = document.getElementById('mic-toggle-btn');
+            if(isVoiceActive) {
+                btn.className = "bg-green-600 hover:bg-green-500 text-white px-3 py-1 rounded-xl text-[11px] transition animate-pulse";
+                btn.innerText = "🎙️ เปิดไมค์พูดคุย (กำลังเปิดใช้งาน)";
+            } else {
+                btn.className = "bg-pink-600 hover:bg-pink-500 text-white px-3 py-1 rounded-xl text-[11px] transition";
+                btn.innerText = "🎙️ เปิดไมค์พูดคุย (ปิดอยู่)";
             }
         }
 
@@ -1315,9 +1427,9 @@ main_content = """<!DOCTYPE html>
                 res.className = "text-sm font-bold text-green-400";
                 res.innerText = `🎉 เจอสมบัติลับ! ได้รับ +${reward} แต้ม!`;
             } else if (rand < 0.7) {
-                currentUser.score = Math.max(0, currentUser.score - 3);
+                currentUser.score = Math.max(0, currentUser.score - 10);
                 res.className = "text-sm font-bold text-red-400";
-                res.innerText = `⚠️ 🪤 อ๊าก! เจอเข้ากับกับดัก โดนลด -3 แต้ม!`;
+                res.innerText = `⚠️ 🪤 อ๊าก! เจอเข้ากับกับดัก โดนลด -10 แต้ม!`;
             } else {
                 res.className = "text-sm font-bold text-yellow-400";
                 res.innerText = `😅 กล่องนี้ว่างเปล่า ไม่มีอะไรเลย!`;
@@ -1470,6 +1582,14 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(json.dumps(stats_response, ensure_ascii=False).encode('utf-8'))
             return
 
+        elif parsed_url.path == '/api/xo/rooms':
+            self.send_response(200)
+            self.send_header("Content-type", "application/json; charset=utf-8")
+            self.end_headers()
+            rooms_list = [{"id": r_id, "host": r["host"], "guest": r["guest"]} for r_id, r in XO_ROOMS.items() if r["status"] == "waiting"]
+            self.wfile.write(json.dumps({"success": True, "rooms": rooms_list}, ensure_ascii=False).encode('utf-8'))
+            return
+
         elif parsed_url.path == '/api/xo/state':
             query = urllib.parse.parse_qs(parsed_url.query)
             room_id = query.get('roomId', [''])[0]
@@ -1485,9 +1605,9 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
                     room["winner"] = None
                     room["turn"] = "X"
 
-                self.wfile.write(json.dumps({"success": True, "room": room}).encode('utf-8'))
+                self.wfile.write(json.dumps({"success": True, "room": room}, ensure_ascii=False).encode('utf-8'))
             else:
-                self.wfile.write(json.dumps({"success": False, "message": "ไม่พบห้องนี้"}).encode('utf-8'))
+                self.wfile.write(json.dumps({"success": False, "message": "ไม่พบห้องนี้"}, ensure_ascii=False).encode('utf-8'))
             return
 
         super().do_GET()
@@ -1518,10 +1638,11 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
                     "playtime": 0,
                     "checkinDay": 1,
                     "lastCheckinTime": 0,
-                    "createdAt": "วันนี้",
+                    "createdAt": time.strftime('%Y-%m-%d %H:%M:%S'),
                     "answeredQuestions": [],
                     "lastQuizDate": "",
-                    "isBanned": False
+                    "isBanned": False,
+                    "badWordWarnings": 0
                 }
                 users.append(new_user)
                 save_database(db)
@@ -1543,7 +1664,7 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
             
             if found_user:
                 if found_user.get('isBanned', False):
-                    response = {"success": False, "message": "บัญชีนี้ถูกแบนเนื่องจากตรวจพบการใช้ออโต้คลิก"}
+                    response = {"success": False, "message": "บัญชีนี้ถูกแบนเนื่องจากทำผิดกฎระบบ"}
                 else:
                     response = {"success": True, "user": found_user}
             else:
@@ -1585,7 +1706,8 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
                 "board": ["", "", "", "", "", "", "", "", ""],
                 "turn": "X",
                 "status": "waiting",
-                "winner": None
+                "winner": None,
+                "chats": []
             }
             response = {"success": True, "roomId": room_id}
             self.send_response(200)
@@ -1602,9 +1724,48 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
                     room['status'] = 'playing'
                     response = {"success": True}
                 else:
-                    response = {"success": False, "message": "ห้องนี้เต็มแล้วหรือจบเกมไปแล้ว"}
+                    response = {"success": False, "message": "ห้องนี้เต็มแล้วหรือกำลังเล่นอยู่"}
             else:
                 response = {"success": False, "message": "ไม่พบ ROOM ID นี้"}
+
+            self.send_response(200)
+            self.send_header("Content-type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps(response, ensure_ascii=False).encode('utf-8'))
+
+        elif self.path == '/api/xo/chat':
+            room_id = data.get('roomId')
+            sender = data.get('sender')
+            message = data.get('message', '')
+
+            # ตรวจสอบคำหยาบ
+            has_bad_word = any(bw in message for bw in BAD_WORDS)
+            if has_bad_word:
+                # ค้นหา user ใน DB เพื่อเช็คและอัปเดตจำนวนครั้งที่พิมพ์คำหยาบ
+                target_user = None
+                for u in users:
+                    if u.get('username') == sender:
+                        target_user = u
+                        break
+                
+                if target_user:
+                    warnings = target_user.get('badWordWarnings', 0)
+                    if warnings == 0:
+                        target_user['badWordWarnings'] = 1
+                        save_database(db)
+                        response = {"success": False, "warning": True, "message": "เตือนครั้งที่ 1: ห้ามใช้คำหยาบ"}
+                    else:
+                        target_user['isBanned'] = True
+                        save_database(db)
+                        response = {"success": False, "banned": True, "message": "แบนบัญชี 1 วันเนื่องจากใช้คำหยาบซ้ำ"}
+                else:
+                    response = {"success": False, "warning": True}
+            else:
+                if room_id in XO_ROOMS:
+                    XO_ROOMS[room_id]["chats"].append({"sender": sender, "message": message})
+                    response = {"success": True}
+                else:
+                    response = {"success": False, "message": "ไม่พบห้อง"}
 
             self.send_response(200)
             self.send_header("Content-type", "application/json; charset=utf-8")
