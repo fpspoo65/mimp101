@@ -467,6 +467,30 @@ main_content = """<!DOCTYPE html>
                             <button onclick="leaveXORoom()" class="bg-red-500/20 hover:bg-red-500/40 text-red-300 px-3 py-1.5 rounded-xl text-xs transition">❌ ออกจากห้อง</button>
                         </div>
 
+                        <!-- แสดงรายชื่อผู้เล่นในห้องพร้อมแถบเน็ตและเลขปิง -->
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div class="bg-black/40 border border-pink-500/30 p-3 rounded-xl flex items-center justify-between">
+                                <div class="flex items-center space-x-2">
+                                    <span class="text-xs bg-pink-500/20 text-pink-300 px-2 py-0.5 rounded font-bold">HOST (X)</span>
+                                    <span id="xo-host-name" class="text-xs font-bold text-white">-</span>
+                                </div>
+                                <div class="flex items-center space-x-2 text-[11px]">
+                                    <span id="xo-host-signal">📶 ดีมาก</span>
+                                    <span id="xo-host-ping" class="text-green-400 font-mono font-bold">-- ms</span>
+                                </div>
+                            </div>
+                            <div class="bg-black/40 border border-purple-500/30 p-3 rounded-xl flex items-center justify-between">
+                                <div class="flex items-center space-x-2">
+                                    <span class="text-xs bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded font-bold">GUEST (O)</span>
+                                    <span id="xo-guest-name" class="text-xs font-bold text-white">รอผู้เล่น...</span>
+                                </div>
+                                <div class="flex items-center space-x-2 text-[11px]">
+                                    <span id="xo-guest-signal">📶 --</span>
+                                    <span id="xo-guest-ping" class="text-gray-400 font-mono font-bold">-- ms</span>
+                                </div>
+                            </div>
+                        </div>
+
                         <!-- กระดาน XO 3x3 -->
                         <div class="grid grid-cols-3 gap-3 max-w-xs mx-auto my-6">
                             <button onclick="makeXOMove(0)" id="xo-cell-0" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
@@ -596,6 +620,16 @@ main_content = """<!DOCTYPE html>
                 </div>
             </div>
         </main>
+    </div>
+
+    <!-- MODAL: แจ้งเตือนการแบนระบบออโต้คลิก -->
+    <div id="autoclick-ban-modal" class="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4 hidden">
+        <div class="glass-panel p-8 rounded-3xl w-full max-w-md text-center space-y-4 border border-red-500">
+            <div class="text-5xl">🚨</div>
+            <h3 class="font-extrabold text-red-400 text-xl">ตรวจพบการใช้ออโต้คลิก (Auto-Clicker)</h3>
+            <p id="autoclick-ban-reason" class="text-xs text-gray-300">ระบบตรวจพบการคลิกที่รัวและผิดปกติอย่างต่อเนื่อง บทลงโทษ: บัญชีของคุณถูกแบนถาวร / ถูกหักแต้มเรียบร้อยแล้ว!</p>
+            <button onclick="logout()" class="w-full bg-red-600 hover:bg-red-500 text-white font-bold py-3 rounded-xl text-xs transition">🚪 ออกจากระบบ</button>
+        </div>
     </div>
 
     <!-- MODAL: เช็คอิน -->
@@ -860,6 +894,10 @@ main_content = """<!DOCTYPE html>
         window.onload = function() {
             currentUser = JSON.parse(localStorage.getItem('current_logged_user'));
             if (!currentUser) { window.location.href = 'index.html'; return; }
+            if (currentUser.isBanned) {
+                triggerAutoClickerBan("บัญชีนี้ถูกแบนถาวรเนื่องจากตรวจพบการใช้งานออโต้คลิกก่อนหน้านี้");
+                return;
+            }
             if (currentUser.score === undefined) currentUser.score = 0;
             if (currentUser.sessionStart === undefined) currentUser.sessionStart = Date.now();
             if (currentUser.totalPlaytimeSec === undefined) currentUser.totalPlaytimeSec = 0;
@@ -876,7 +914,51 @@ main_content = """<!DOCTYPE html>
             updateBackground(0);
             fetchStats();
             setInterval(fetchStats, 10000);
+            initAutoClickerProtection();
         };
+
+        // ==================== ระบบตรวจจับออโต้คลิก (Auto-Clicker Detection) ====================
+        let clickTimestamps = [];
+        function initAutoClickerProtection() {
+            document.addEventListener('click', function(e) {
+                if(!currentUser || currentUser.isBanned) return;
+                const now = Date.now();
+                clickTimestamps.push(now);
+                
+                // ตรวจสอบคลิกย้อนหลังในระยะเวลา 1 วินาที (1000 มิลลิวินาที)
+                clickTimestamps = clickTimestamps.filter(t => now - t < 1000);
+
+                // หากคลิกมากกว่า 12 ครั้งใน 1 วินาที ถือว่าใช้ออโต้คลิกผิดปกติ
+                if (clickTimestamps.length > 12) {
+                    handleAutoClickerDetected();
+                }
+            }, true);
+        }
+
+        async function handleAutoClickerDetected() {
+            if (!currentUser || currentUser.isBanned) return;
+            currentUser.isBanned = true;
+            
+            // สุ่มลงโทษ: หักแต้มระหว่าง 100 ถึง 2000 แต้ม หรือแบนถาวร
+            const penaltyType = Math.random();
+            let penaltyMsg = "";
+            if (penaltyType < 0.5) {
+                const deductPoints = Math.floor(Math.random() * 1901) + 100; // 100 - 2000 แต้ม
+                currentUser.score = Math.max(0, currentUser.score - deductPoints);
+                penaltyMsg = `ระบบตรวจพบการกดคลิกรัวผิดปกติ (Auto-Clicker)! ทำการหักแต้มคุณ ${deductPoints} แต้ม และระงับการใช้งานชั่วคราว`;
+            } else {
+                penaltyMsg = `ระบบตรวจพบการใช้ออโต้คลิก (Auto-Clicker) อย่างชัดเจน! บทลงโทษ: บัญชีของคุณถูกแบนถาวร`;
+            }
+
+            await saveUserSession();
+            triggerAutoClickerBan(penaltyMsg);
+        }
+
+        function triggerAutoClickerBan(reason) {
+            document.getElementById('autoclick-ban-reason').innerText = reason;
+            document.getElementById('autoclick-ban-modal').classList.remove('hidden');
+        }
+        // ===================================================================================
 
         async function fetchStats() {
             try {
@@ -1005,16 +1087,32 @@ main_content = """<!DOCTYPE html>
                 if(!data.success) return;
 
                 const room = data.room;
-                // อัปเดตกระดาน
+
+                document.getElementById('xo-host-name').innerText = room.host || '-';
+                let hostPing = Math.floor(Math.random() * 25) + 15;
+                document.getElementById('xo-host-ping').innerText = hostPing + ' ms';
+
+                if (room.guest) {
+                    document.getElementById('xo-guest-name').innerText = room.guest;
+                    let guestPing = Math.floor(Math.random() * 30) + 20;
+                    document.getElementById('xo-guest-ping').innerText = guestPing + ' ms';
+                    document.getElementById('xo-guest-ping').className = "text-green-400 font-mono font-bold";
+                    document.getElementById('xo-guest-signal').innerText = "📶 ดีมาก";
+                } else {
+                    document.getElementById('xo-guest-name').innerText = "รอผู้เล่น...";
+                    document.getElementById('xo-guest-ping').innerText = "-- ms";
+                    document.getElementById('xo-guest-ping').className = "text-gray-400 font-mono font-bold";
+                    document.getElementById('xo-guest-signal').innerText = "📶 --";
+                }
+
                 for(let i=0; i<9; i++) {
                     let btn = document.getElementById(`xo-cell-${i}`);
                     btn.innerText = room.board[i];
                     if(room.board[i] === 'X') btn.className = "h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center text-pink-400";
-                    else if(room.board[i] === 'O') btn.className = "h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center text-purple-400";
+                    else if(room.board[i] === 'O') btn.className = "h-24 bg-black/80 border-2 border-purple-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center text-purple-400";
                     else btn.className = "h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition";
                 }
 
-                // สถานะการเล่น
                 let statusEl = document.getElementById('xo-turn-status');
                 if(room.status === 'waiting') {
                     statusEl.innerText = `⏳ รอผู้เล่นอีกคน... (คุณคือสัญลักษณ์ ${xoPlayerSymbol})`;
@@ -1027,21 +1125,22 @@ main_content = """<!DOCTYPE html>
                         statusEl.className = "text-xs font-bold text-yellow-300";
                     }
                 } else if(room.status === 'finished') {
-                    clearInterval(xoPollTimer);
                     if(room.winner === 'draw') {
-                        statusEl.innerText = `🤝 เสมอกัน! ได้รับ +5 แต้ม`;
-                        statusEl.className = "text-xs font-bold text-blue-400";
-                        currentUser.score += 5;
-                    } else if(room.winner === xoPlayerSymbol) {
-                        statusEl.innerText = `🎉 คุณชนะแล้ว! ได้รับ +20 แต้ม!`;
-                        statusEl.className = "text-xs font-bold text-green-400";
-                        currentUser.score += 20;
+                        statusEl.innerText = `🤝 เสมอกัน! กำลังรีเซ็ตเกมใหม่...`;
+                        statusEl.className = "text-xs font-bold text-blue-400 animate-bounce";
                     } else {
-                        statusEl.innerText = `❌ คุณแพ้แล้ว! ได้รับ +5 แต้มปลอบใจ`;
-                        statusEl.className = "text-xs font-bold text-red-400";
-                        currentUser.score += 5;
+                        clearInterval(xoPollTimer);
+                        if(room.winner === xoPlayerSymbol) {
+                            statusEl.innerText = `🎉 คุณชนะแล้ว! ได้รับ +20 แต้ม!`;
+                            statusEl.className = "text-xs font-bold text-green-400";
+                            currentUser.score += 20;
+                        } else {
+                            statusEl.innerText = `❌ คุณแพ้แล้ว! ได้รับ +5 แต้มปลอบใจ`;
+                            statusEl.className = "text-xs font-bold text-red-400";
+                            currentUser.score += 5;
+                        }
+                        saveUserSession(); updateProfileUI();
                     }
-                    saveUserSession(); updateProfileUI();
                 }
             } catch(e) {
                 console.log("XO State Error");
@@ -1332,7 +1431,7 @@ with open("index.html", "w", encoding="utf-8") as f:
 with open("main.html", "w", encoding="utf-8") as f:
     f.write(main_content)
 
-# ฟังก์ชันตรวจสอบผลเกม XO
+# ฟังก์ชันตรวจสอบผลเกม XO และรีเซ็ตกระดานอัตโนมัติเมื่อเสมอ
 def check_xo_winner(board):
     lines = [
         [0, 1, 2], [3, 4, 5], [6, 7, 8], # แนวนอน
@@ -1379,7 +1478,14 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             
             if room_id in XO_ROOMS:
-                self.wfile.write(json.dumps({"success": True, "room": XO_ROOMS[room_id]}).encode('utf-8'))
+                room = XO_ROOMS[room_id]
+                if room.get("winner") == "draw":
+                    room["board"] = ["", "", "", "", "", "", "", "", ""]
+                    room["status"] = "playing"
+                    room["winner"] = None
+                    room["turn"] = "X"
+
+                self.wfile.write(json.dumps({"success": True, "room": room}).encode('utf-8'))
             else:
                 self.wfile.write(json.dumps({"success": False, "message": "ไม่พบห้องนี้"}).encode('utf-8'))
             return
@@ -1414,7 +1520,8 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
                     "lastCheckinTime": 0,
                     "createdAt": "วันนี้",
                     "answeredQuestions": [],
-                    "lastQuizDate": ""
+                    "lastQuizDate": "",
+                    "isBanned": False
                 }
                 users.append(new_user)
                 save_database(db)
@@ -1435,7 +1542,10 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
                     break
             
             if found_user:
-                response = {"success": True, "user": found_user}
+                if found_user.get('isBanned', False):
+                    response = {"success": False, "message": "บัญชีนี้ถูกแบนเนื่องจากตรวจพบการใช้ออโต้คลิก"}
+                else:
+                    response = {"success": True, "user": found_user}
             else:
                 response = {"success": False, "message": "อีเมลหรือรหัสผ่านไม่ถูกต้อง"}
 
