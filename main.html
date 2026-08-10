@@ -62,6 +62,9 @@
                 <button onclick="switchTab('activities')" id="btn-tab-activities" class="nav-btn w-full flex items-center space-x-3 px-4 py-3 rounded-2xl text-sm font-semibold transition hover:bg-white/10 text-gray-300">
                     <span>🎯</span><span data-i18n="menu_activities">กิจกรรมทั้งหมด</span>
                 </button>
+                <button onclick="switchTab('xo')" id="btn-tab-xo" class="nav-btn w-full flex items-center space-x-3 px-4 py-3 rounded-2xl text-sm font-semibold transition hover:bg-white/10 text-gray-300">
+                    <span>🎮</span><span data-i18n="menu_xo">เกม XO ออนไลน์</span>
+                </button>
                 <button onclick="switchTab('support')" id="btn-tab-support" class="nav-btn w-full flex items-center space-x-3 px-4 py-3 rounded-2xl text-sm font-semibold transition hover:bg-white/10 text-gray-300">
                     <span>💖</span><span data-i18n="menu_support">สนับสนุนเรา</span>
                 </button>
@@ -84,7 +87,7 @@
             <div id="tab-home" class="tab-content block space-y-6">
                 <div class="glass-panel p-6 md:p-8 rounded-3xl neon-glow-card space-y-4">
                     <h1 class="text-2xl md:text-4xl font-extrabold neon-text mb-2" data-i18n="home_title">ยินดีต้อนรับสู่ ZENOPHONE × RX Script</h1>
-                    <p class="text-gray-300 text-sm" data-i18n="home_desc">เลือกทำภารกิจ เช็คอินรายวัน 120 ด่าน, ตอบคำถามสุดปั่น, ค้นหาของ, มินิเกมสุ่มของ และเมนูสนับสนุนเรา!</p>
+                    <p class="text-gray-300 text-sm" data-i18n="home_desc">เลือกทำภารกิจ เช็คอินรายวัน 120 ด่าน, ตอบคำถามสุดปั่น, ค้นหาของ, มินิเกมสุ่มของ และเกม XO ออนไลน์!</p>
                     
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-pink-500/30">
                         <div class="bg-black/50 border border-pink-500/40 p-4 rounded-2xl flex items-center space-x-4">
@@ -105,7 +108,7 @@
                 </div>
             </div>
 
-            <!-- TAB 2: กิจกรรม (4 รายการ) -->
+            <!-- TAB 2: กิจกรรม -->
             <div id="tab-activities" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 rounded-3xl neon-glow-card">
                     <h2 class="text-2xl font-extrabold neon-text mb-6" data-i18n="menu_activities">กิจกรรมทั้งหมด</h2>
@@ -134,7 +137,58 @@
                 </div>
             </div>
 
-            <!-- TAB SUPPORT: เมนูสนับสนุน -->
+            <!-- TAB 3: เกม XO ออนไลน์ -->
+            <div id="tab-xo" class="tab-content hidden space-y-6">
+                <div class="glass-panel p-6 rounded-3xl neon-glow-card space-y-6">
+                    <div class="text-center">
+                        <h2 class="text-2xl md:text-3xl font-extrabold neon-text">🎮 เกม XO ออนไลน์ 2 คน</h2>
+                        <p class="text-gray-300 text-xs mt-1">สร้างห้องแล้วส่ง Room ID ให้เพื่อน หรือกรอก Room ID เพื่อดวลกันแบบ Realtime!</p>
+                    </div>
+
+                    <!-- เมนูสร้าง/เข้าร่วมห้อง -->
+                    <div id="xo-lobby" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="bg-black/50 border border-pink-500/30 p-5 rounded-2xl space-y-3 text-center">
+                            <div class="text-3xl">🏠</div>
+                            <h3 class="font-bold text-pink-300 text-sm">สร้างห้องใหม่</h3>
+                            <p class="text-xs text-gray-400">เป็นโฮสต์สร้างห้องแล้วรับ Room ID เพื่อชวนเพื่อน</p>
+                            <button onclick="createXORoom()" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2.5 rounded-xl text-xs transition">✨ สร้างห้องเล่นเกม</button>
+                        </div>
+                        <div class="bg-black/50 border border-pink-500/30 p-5 rounded-2xl space-y-3 text-center">
+                            <div class="text-3xl">🔑</div>
+                            <h3 class="font-bold text-purple-300 text-sm">เข้าร่วมห้องเพื่อน</h3>
+                            <input id="xo-join-id" type="text" placeholder="กรอก ROOM ID ตัวอย่าง: 123456" class="w-full bg-black/80 border border-pink-500/40 rounded-xl px-3 py-2 text-xs text-center text-white focus:outline-none">
+                            <button onclick="joinXORoom()" class="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-2.5 rounded-xl text-xs transition">🚀 เข้าสู่ห้องเกม</button>
+                        </div>
+                    </div>
+
+                    <!-- หน้าจอรอผู้เล่น หรือ กระดานเกม -->
+                    <div id="xo-game-board-panel" class="hidden space-y-4">
+                        <div class="bg-black/60 border border-pink-500/40 p-4 rounded-2xl flex flex-col sm:flex-row justify-between items-center gap-3">
+                            <div>
+                                <span class="text-xs text-gray-400">รหัสห้อง (ROOM ID): </span>
+                                <span id="xo-current-room-id" class="text-base font-extrabold text-pink-300 tracking-wider">------</span>
+                            </div>
+                            <div id="xo-turn-status" class="text-xs font-bold text-yellow-300 animate-pulse">⏳ กำลังรอผู้เล่นอีกคนเข้ามา...</div>
+                            <button onclick="leaveXORoom()" class="bg-red-500/20 hover:bg-red-500/40 text-red-300 px-3 py-1.5 rounded-xl text-xs transition">❌ ออกจากห้อง</button>
+                        </div>
+
+                        <!-- กระดาน XO 3x3 -->
+                        <div class="grid grid-cols-3 gap-3 max-w-xs mx-auto my-6">
+                            <button onclick="makeXOMove(0)" id="xo-cell-0" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(1)" id="xo-cell-1" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(2)" id="xo-cell-2" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(3)" id="xo-cell-3" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(4)" id="xo-cell-4" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(5)" id="xo-cell-5" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(6)" id="xo-cell-6" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(7)" id="xo-cell-7" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(8)" id="xo-cell-8" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB SUPPORT -->
             <div id="tab-support" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 md:p-8 rounded-3xl neon-glow-card text-center space-y-4">
                     <div class="w-16 h-16 bg-pink-500/20 border border-pink-500/50 rounded-full flex items-center justify-center text-3xl mx-auto neon-glow-btn">💖</div>
@@ -148,7 +202,7 @@
                 </div>
             </div>
 
-            <!-- TAB 3 -->
+            <!-- TAB STATS -->
             <div id="tab-stats" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 rounded-3xl neon-glow-card">
                     <h2 class="text-2xl font-extrabold neon-text mb-4" data-i18n="menu_stats">สถิติคะแนน</h2>
@@ -156,7 +210,7 @@
                 </div>
             </div>
 
-            <!-- TAB 4: เมนูรับแลกรางวัล -->
+            <!-- TAB REDEEM -->
             <div id="tab-redeem" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 md:p-8 rounded-3xl neon-glow-card">
                     <h2 class="text-2xl font-extrabold neon-text mb-2" data-i18n="redeem_title">🎁 โซนรับแลกรางวัล (แลกเวลาใช้งาน)</h2>
@@ -223,7 +277,7 @@
                 </div>
             </div>
 
-            <!-- TAB 5: ตั้งค่าโปรไฟล์และภาษา -->
+            <!-- TAB SETTINGS -->
             <div id="tab-settings" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 rounded-3xl neon-glow-card space-y-4">
                     <h2 class="text-2xl font-extrabold neon-text mb-4" data-i18n="menu_settings">ตั้งค่าโปรไฟล์</h2>
@@ -288,7 +342,7 @@
         </div>
     </div>
 
-    <!-- MODAL: สุ่มของ (GACHA) พร้อมระบบ GIF การ์ดระบบโหดแบบเต็มจอ (แสดง 15 วินาที พร้อมข้อความสีรุ้งด้านล่าง) -->
+    <!-- MODAL: สุ่มของ (GACHA) -->
     <div id="gacha-modal" class="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center p-4 hidden">
         <div id="gacha-menu" class="text-center space-y-4">
             <h3 class="text-2xl font-extrabold neon-text" data-i18n="act_gacha_title">📦 มินิเกมสุ่มการ์ดพิเศษ</h3>
@@ -300,13 +354,11 @@
             <button onclick="closeGachaModal()" class="block mx-auto mt-4 text-xs text-gray-400" data-i18n="btn_close">ปิดหน้าต่าง</button>
         </div>
 
-        <!-- GIF โหลดเปิดการ์ดปกติ -->
         <div id="gacha-animation" class="hidden inset-0 absolute bg-black flex flex-col items-center justify-center z-50">
             <img src="https://media1.giphy.com/media/vt4UyTpxPLtytijrIQ/giphy.gif" class="w-full max-w-lg h-auto object-contain" alt="Gacha Anim">
             <p class="text-sm text-pink-300 mt-4 animate-pulse" data-i18n="gacha_loading">กำลังสุ่มเปิดการ์ด...</p>
         </div>
 
-        <!-- GIF เต็มจอสำหรับ "การ์ดระบบโหด" (แสดง 15 วินาที พร้อมข้อความสีรุ้งด้านล่าง) -->
         <div id="brutal-gif-overlay" class="hidden inset-0 absolute bg-black flex flex-col items-center justify-center z-50 p-4">
             <img src="https://media4.giphy.com/media/hG6lcWJqjUbz76NP3y/giphy.gif" class="w-full h-full object-cover absolute inset-0" alt="Brutal Card Anim">
             <div class="absolute bottom-10 z-20 text-center bg-black/80 px-6 py-4 rounded-2xl border border-pink-500/50 space-y-2">
@@ -326,20 +378,20 @@
     </div>
 
     <script>
-        // พจนานุกรมแปลภาษา (ไทย, อังกฤษ, ญี่ปุ่น)
         const translations = {
             th: {
                 score_label: "แต้มสะสม",
                 playtime_label: "เวลาเล่น",
                 menu_home: "หน้าหลัก (Dashboard)",
                 menu_activities: "กิจกรรมทั้งหมด",
+                menu_xo: "เกม XO ออนไลน์",
                 menu_support: "สนับสนุนเรา",
                 menu_stats: "สถิติแต้ม",
                 menu_redeem: "รับแลกรางวัล",
                 menu_settings: "ตั้งค่าโปรไฟล์",
                 menu_logout: "🚪 ออกจากระบบ",
                 home_title: "ยินดีต้อนรับสู่ ZENOPHONE × RX Script",
-                home_desc: "เลือกทำภารกิจ เช็คอินรายวัน 120 ด่าน, ตอบคำถามสุดปั่น, ค้นหาของ, มินิเกมสุ่มของ และเมนูสนับสนุนเรา!",
+                home_desc: "เลือกทำภารกิจ เช็คอินรายวัน 120 ด่าน, ตอบคำถามสุดปั่น, ค้นหาของ, มินิเกมสุ่มของ และเกม XO ออนไลน์!",
                 stat_total_users: "สมาชิกทั้งหมดในระบบ",
                 stat_online_users: "กำลังออนไลน์ขณะนี้",
                 act_checkin_title: "เช็คอินรายวัน (120 ด่าน)",
@@ -382,13 +434,14 @@
                 playtime_label: "Playtime",
                 menu_home: "Dashboard",
                 menu_activities: "All Activities",
+                menu_xo: "Online XO Game",
                 menu_support: "Support Us",
                 menu_stats: "Points Stats",
                 menu_redeem: "Redeem Rewards",
                 menu_settings: "Profile Settings",
                 menu_logout: "🚪 Logout",
                 home_title: "Welcome to ZENOPHONE × RX Script",
-                home_desc: "Choose missions, daily check-in (120 levels), trivia quiz, item search, and gacha minigames!",
+                home_desc: "Choose missions, daily check-in (120 levels), trivia quiz, item search, gacha minigames, and Online XO Game!",
                 stat_total_users: "Total System Users",
                 stat_online_users: "Online Right Now",
                 act_checkin_title: "Daily Check-in (120 Levels)",
@@ -431,13 +484,14 @@
                 playtime_label: "プレイ時間",
                 menu_home: "ダッシュボード",
                 menu_activities: "アクティビティ一覧",
+                menu_xo: "オンラインXOゲーム",
                 menu_support: "開発者支援",
                 menu_stats: "ポイント統計",
                 menu_redeem: "報酬交換",
                 menu_settings: "プロフィール設定",
                 menu_logout: "🚪 ログアウト",
                 home_title: "ZENOPHONE × RX Script へようこそ",
-                home_desc: "デイリーチェックイン、クイズ、宝探し、ガチャミニゲームを楽しもう！",
+                home_desc: "デイリーチェックイン、クイズ、宝探し、ガチャミニゲーム、オンラインXOを楽しもう！",
                 stat_total_users: "総ユーザー数",
                 stat_online_users: "現在のオンライン数",
                 act_checkin_title: "デイリーチェックイン (120段階)",
@@ -576,6 +630,10 @@
                 document.getElementById('tab-activities').classList.remove('hidden');
                 document.getElementById('btn-tab-activities').classList.add('bg-pink-600/30', 'border', 'border-pink-500/60', 'text-pink-200');
                 bgIdx = 1;
+            } else if (tabName === 'xo') {
+                document.getElementById('tab-xo').classList.remove('hidden');
+                document.getElementById('btn-tab-xo').classList.add('bg-pink-600/30', 'border', 'border-pink-500/60', 'text-pink-200');
+                bgIdx = 2;
             } else if (tabName === 'support') {
                 document.getElementById('tab-support').classList.remove('hidden');
                 document.getElementById('btn-tab-support').classList.add('bg-pink-600/30', 'border', 'border-pink-500/60', 'text-pink-200');
@@ -595,6 +653,130 @@
             }
             updateBackground(bgIdx);
         }
+
+        // ==================== ระบบเกม XO ออนไลน์ ====================
+        let xoRoomId = null;
+        let xoPlayerSymbol = null;
+        let xoPollTimer = null;
+
+        async function createXORoom() {
+            let res = await fetch('/api/xo/create', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: currentUser.username })
+            });
+            let data = await res.json();
+            if(data.success) {
+                xoRoomId = data.roomId;
+                xoPlayerSymbol = 'X';
+                enterXOBoard();
+            }
+        }
+
+        async function joinXORoom() {
+            let inputId = document.getElementById('xo-join-id').value.trim();
+            if(!inputId) { alert('⚠️ กรุณากรอก ROOM ID'); return; }
+
+            let res = await fetch('/api/xo/join', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ roomId: inputId, username: currentUser.username })
+            });
+            let data = await res.json();
+            if(!data.success) {
+                alert('⚠️ ' + data.message);
+                return;
+            }
+            xoRoomId = inputId;
+            xoPlayerSymbol = 'O';
+            enterXOBoard();
+        }
+
+        function enterXOBoard() {
+            document.getElementById('xo-lobby').classList.add('hidden');
+            document.getElementById('xo-game-board-panel').classList.remove('hidden');
+            document.getElementById('xo-current-room-id').innerText = xoRoomId;
+
+            if(xoPollTimer) clearInterval(xoPollTimer);
+            xoPollTimer = setInterval(pollXOState, 1500);
+            pollXOState();
+        }
+
+        async function pollXOState() {
+            if(!xoRoomId) return;
+            try {
+                let res = await fetch(`/api/xo/state?roomId=${xoRoomId}`);
+                let data = await res.json();
+                if(!data.success) return;
+
+                const room = data.room;
+                // อัปเดตกระดาน
+                for(let i=0; i<9; i++) {
+                    let btn = document.getElementById(`xo-cell-${i}`);
+                    btn.innerText = room.board[i];
+                    if(room.board[i] === 'X') btn.className = "h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center text-pink-400";
+                    else if(room.board[i] === 'O') btn.className = "h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center text-purple-400";
+                    else btn.className = "h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition";
+                }
+
+                // สถานะการเล่น
+                let statusEl = document.getElementById('xo-turn-status');
+                if(room.status === 'waiting') {
+                    statusEl.innerText = `⏳ รอผู้เล่นอีกคน... (คุณคือสัญลักษณ์ ${xoPlayerSymbol})`;
+                } else if(room.status === 'playing') {
+                    if(room.turn === xoPlayerSymbol) {
+                        statusEl.innerText = `✨ ตาของคุณเล่นแล้ว! (สัญลักษณ์ ${xoPlayerSymbol})`;
+                        statusEl.className = "text-xs font-bold text-green-400 animate-pulse";
+                    } else {
+                        statusEl.innerText = `⏳ ตาของคู่แข่งกำลังคิด... (สัญลักษณ์ ${xoPlayerSymbol})`;
+                        statusEl.className = "text-xs font-bold text-yellow-300";
+                    }
+                } else if(room.status === 'finished') {
+                    clearInterval(xoPollTimer);
+                    if(room.winner === 'draw') {
+                        statusEl.innerText = `🤝 เสมอกัน! ได้รับ +5 แต้ม`;
+                        statusEl.className = "text-xs font-bold text-blue-400";
+                        currentUser.score += 5;
+                    } else if(room.winner === xoPlayerSymbol) {
+                        statusEl.innerText = `🎉 คุณชนะแล้ว! ได้รับ +20 แต้ม!`;
+                        statusEl.className = "text-xs font-bold text-green-400";
+                        currentUser.score += 20;
+                    } else {
+                        statusEl.innerText = `❌ คุณแพ้แล้ว! ได้รับ +5 แต้มปลอบใจ`;
+                        statusEl.className = "text-xs font-bold text-red-400";
+                        currentUser.score += 5;
+                    }
+                    saveUserSession(); updateProfileUI();
+                }
+            } catch(e) {
+                console.log("XO State Error");
+            }
+        }
+
+        async function makeXOMove(idx) {
+            if(!xoRoomId || !xoPlayerSymbol) return;
+            let res = await fetch('/api/xo/move', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ roomId: xoRoomId, playerSymbol: xoPlayerSymbol, index: idx })
+            });
+            let data = await res.json();
+            if(data.success) {
+                pollXOState();
+            } else if(data.message) {
+                alert('⚠️ ' + data.message);
+            }
+        }
+
+        function leaveXORoom() {
+            if(xoPollTimer) clearInterval(xoPollTimer);
+            xoRoomId = null;
+            xoPlayerSymbol = null;
+            document.getElementById('xo-game-board-panel').classList.add('hidden');
+            document.getElementById('xo-lobby').classList.remove('hidden');
+        }
+
+        // =======================================================
 
         function redeemTime(timeStr, cost) {
             if (currentUser.score < cost) {

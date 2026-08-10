@@ -5,23 +5,33 @@ import json
 import urllib.parse
 import urllib.request
 import time
+import random
+import string
 
 PORT = int(os.environ.get("PORT", 8080))
 Directory = "."
 DB_FILE = "database.json"
 
+# ความจำสำหรับห้องเกม XO ชั่วคราวบน Server
+XO_ROOMS = {}
+
 def load_database():
     if os.path.exists(DB_FILE):
         try:
             with open(DB_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+                if isinstance(data, dict) and "users" in data:
+                    return data
         except:
-            return {"users": [], "online_ips": {}}
+            pass
     return {"users": [], "online_ips": {}}
 
 def save_database(data):
-    with open(DB_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=4)
+    try:
+        with open(DB_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=4)
+    except Exception as e:
+        print(f"Error saving database: {e}")
 
 # ==================== 1. INDEX.HTML ====================
 index_content = """<!DOCTYPE html>
@@ -59,6 +69,7 @@ index_content = """<!DOCTYPE html>
     </div>
 
     <div id="main-card-container" class="relative z-10 w-full max-w-md p-6 md:p-8 rounded-3xl glass-panel neon-glow-card">
+        <!-- ฟอร์มสมัครสมาชิก -->
         <div id="form-register" class="block">
             <div class="text-center mb-5">
                 <h1 class="text-2xl md:text-3xl font-extrabold neon-text">สร้างบัญชีผู้ใช้ใหม่</h1>
@@ -87,6 +98,7 @@ index_content = """<!DOCTYPE html>
             </form>
         </div>
 
+        <!-- ฟอร์มเข้าสู่ระบบ -->
         <div id="form-login" class="hidden">
             <div class="text-center mb-6">
                 <h1 class="text-2xl md:text-3xl font-extrabold neon-text">เข้าสู่ระบบพอร์ทัล</h1>
@@ -101,7 +113,32 @@ index_content = """<!DOCTYPE html>
                     <input id="login-password" type="password" required class="w-full bg-[#150a28]/90 border border-pink-500/40 rounded-xl px-4 py-3 text-sm text-white">
                 </div>
                 <button type="submit" class="w-full bg-gradient-to-r from-pink-600 to-purple-600 text-white font-bold py-3.5 rounded-xl text-sm neon-glow-btn">🌙 เข้าสู่ระบบ</button>
-                <button type="button" onclick="switchForm('register')" class="w-full bg-white/10 text-gray-200 py-2 rounded-xl text-xs">📝 สมัครสมาชิก</button>
+                <div class="flex gap-2">
+                    <button type="button" onclick="switchForm('register')" class="w-1/2 bg-white/10 text-gray-200 py-2 rounded-xl text-xs">📝 สมัครสมาชิก</button>
+                    <button type="button" onclick="switchForm('forgot')" class="w-1/2 bg-pink-500/20 text-pink-300 border border-pink-500/40 py-2 rounded-xl text-xs">🔄 ลืมรหัสผ่าน</button>
+                </div>
+            </form>
+        </div>
+
+        <!-- ฟอร์มกู้คืนรหัสผ่าน -->
+        <div id="form-forgot" class="hidden">
+            <div class="text-center mb-6">
+                <h1 class="text-2xl md:text-3xl font-extrabold neon-text">กู้คืนบัญชี / ตั้งรหัสผ่านใหม่</h1>
+                <p class="text-gray-300 text-xs mt-1">กรอกอีเมลที่เคยสมัครไว้เพื่อตั้งรหัสผ่านใหม่</p>
+            </div>
+            <form onsubmit="handleForgotSubmit(event)" class="space-y-4">
+                <div>
+                    <label class="block text-xs font-semibold text-pink-300 mb-1">อีเมลที่สมัครไว้ (EMAIL)</label>
+                    <input id="forgot-email" type="email" required placeholder="user@domain.com" class="w-full bg-[#150a28]/90 border border-pink-500/40 rounded-xl px-4 py-3 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-pink-300 mb-1">รหัสผ่านใหม่ (NEW PASSWORD)</label>
+                    <input id="forgot-new-password" type="password" required placeholder="••••••••" class="w-full bg-[#150a28]/90 border border-pink-500/40 rounded-xl px-4 py-3 text-sm text-white">
+                </div>
+                <div class="flex gap-2 pt-2">
+                    <button type="submit" class="w-1/2 bg-gradient-to-r from-pink-600 to-purple-600 text-white font-bold py-3 rounded-xl text-xs neon-glow-btn">✅ ยืนยัน</button>
+                    <button type="button" onclick="switchForm('login')" class="w-1/2 bg-white/10 hover:bg-white/20 text-gray-200 font-bold py-3 rounded-xl text-xs transition">❌ ยกเลิก</button>
+                </div>
             </form>
         </div>
     </div>
@@ -148,12 +185,16 @@ index_content = """<!DOCTYPE html>
         checkVPN();
 
         function switchForm(type) {
+            document.getElementById('form-register').classList.add('hidden');
+            document.getElementById('form-login').classList.add('hidden');
+            document.getElementById('form-forgot').classList.add('hidden');
+
             if (type === 'login') {
-                document.getElementById('form-register').classList.add('hidden');
                 document.getElementById('form-login').classList.remove('hidden');
-            } else {
-                document.getElementById('form-login').classList.add('hidden');
+            } else if (type === 'register') {
                 document.getElementById('form-register').classList.remove('hidden');
+            } else if (type === 'forgot') {
+                document.getElementById('form-forgot').classList.remove('hidden');
             }
         }
 
@@ -161,8 +202,8 @@ index_content = """<!DOCTYPE html>
 
         async function handleRegister(e) {
             e.preventDefault();
-            const username = document.getElementById('reg-username').value;
-            const email = document.getElementById('reg-email').value;
+            const username = document.getElementById('reg-username').value.trim();
+            const email = document.getElementById('reg-email').value.trim();
             const pass = document.getElementById('reg-password').value;
             
             const response = await fetch('/api/register', {
@@ -176,7 +217,6 @@ index_content = """<!DOCTYPE html>
                 return;
             }
             pendingRegisteredUser = result.user;
-            // เปิด Modal เลือกภาษาสำหรับสมาชิกใหม่ทันที
             document.getElementById('welcome-lang-modal').classList.remove('hidden');
         }
 
@@ -184,7 +224,6 @@ index_content = """<!DOCTYPE html>
             if(pendingRegisteredUser) {
                 pendingRegisteredUser.language = lang;
                 localStorage.setItem('current_logged_user', JSON.stringify(pendingRegisteredUser));
-                // อัปเดตข้อมูลภาษาลง Database ทันที
                 fetch('/api/update', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -197,7 +236,7 @@ index_content = """<!DOCTYPE html>
 
         async function handleLoginSubmit(e) {
             e.preventDefault();
-            const email = document.getElementById('login-email').value;
+            const email = document.getElementById('login-email').value.trim();
             const pass = document.getElementById('login-password').value;
             
             const response = await fetch('/api/login', {
@@ -213,6 +252,25 @@ index_content = """<!DOCTYPE html>
             if(!result.user.language) result.user.language = 'th';
             localStorage.setItem('current_logged_user', JSON.stringify(result.user));
             triggerSuccess(result.user.username);
+        }
+
+        async function handleForgotSubmit(e) {
+            e.preventDefault();
+            const email = document.getElementById('forgot-email').value.trim();
+            const newPass = document.getElementById('forgot-new-password').value;
+
+            const response = await fetch('/api/forgot-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, newPass })
+            });
+            const result = await response.json();
+            if(!result.success) {
+                alert('⚠️ ' + result.message);
+                return;
+            }
+            alert('🎉 ' + result.message);
+            switchForm('login');
         }
 
         function triggerSuccess(name) {
@@ -299,6 +357,9 @@ main_content = """<!DOCTYPE html>
                 <button onclick="switchTab('activities')" id="btn-tab-activities" class="nav-btn w-full flex items-center space-x-3 px-4 py-3 rounded-2xl text-sm font-semibold transition hover:bg-white/10 text-gray-300">
                     <span>🎯</span><span data-i18n="menu_activities">กิจกรรมทั้งหมด</span>
                 </button>
+                <button onclick="switchTab('xo')" id="btn-tab-xo" class="nav-btn w-full flex items-center space-x-3 px-4 py-3 rounded-2xl text-sm font-semibold transition hover:bg-white/10 text-gray-300">
+                    <span>🎮</span><span data-i18n="menu_xo">เกม XO ออนไลน์</span>
+                </button>
                 <button onclick="switchTab('support')" id="btn-tab-support" class="nav-btn w-full flex items-center space-x-3 px-4 py-3 rounded-2xl text-sm font-semibold transition hover:bg-white/10 text-gray-300">
                     <span>💖</span><span data-i18n="menu_support">สนับสนุนเรา</span>
                 </button>
@@ -321,7 +382,7 @@ main_content = """<!DOCTYPE html>
             <div id="tab-home" class="tab-content block space-y-6">
                 <div class="glass-panel p-6 md:p-8 rounded-3xl neon-glow-card space-y-4">
                     <h1 class="text-2xl md:text-4xl font-extrabold neon-text mb-2" data-i18n="home_title">ยินดีต้อนรับสู่ ZENOPHONE × RX Script</h1>
-                    <p class="text-gray-300 text-sm" data-i18n="home_desc">เลือกทำภารกิจ เช็คอินรายวัน 120 ด่าน, ตอบคำถามสุดปั่น, ค้นหาของ, มินิเกมสุ่มของ และเมนูสนับสนุนเรา!</p>
+                    <p class="text-gray-300 text-sm" data-i18n="home_desc">เลือกทำภารกิจ เช็คอินรายวัน 120 ด่าน, ตอบคำถามสุดปั่น, ค้นหาของ, มินิเกมสุ่มของ และเกม XO ออนไลน์!</p>
                     
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-pink-500/30">
                         <div class="bg-black/50 border border-pink-500/40 p-4 rounded-2xl flex items-center space-x-4">
@@ -342,7 +403,7 @@ main_content = """<!DOCTYPE html>
                 </div>
             </div>
 
-            <!-- TAB 2: กิจกรรม (4 รายการ) -->
+            <!-- TAB 2: กิจกรรม -->
             <div id="tab-activities" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 rounded-3xl neon-glow-card">
                     <h2 class="text-2xl font-extrabold neon-text mb-6" data-i18n="menu_activities">กิจกรรมทั้งหมด</h2>
@@ -371,7 +432,58 @@ main_content = """<!DOCTYPE html>
                 </div>
             </div>
 
-            <!-- TAB SUPPORT: เมนูสนับสนุน -->
+            <!-- TAB 3: เกม XO ออนไลน์ -->
+            <div id="tab-xo" class="tab-content hidden space-y-6">
+                <div class="glass-panel p-6 rounded-3xl neon-glow-card space-y-6">
+                    <div class="text-center">
+                        <h2 class="text-2xl md:text-3xl font-extrabold neon-text">🎮 เกม XO ออนไลน์ 2 คน</h2>
+                        <p class="text-gray-300 text-xs mt-1">สร้างห้องแล้วส่ง Room ID ให้เพื่อน หรือกรอก Room ID เพื่อดวลกันแบบ Realtime!</p>
+                    </div>
+
+                    <!-- เมนูสร้าง/เข้าร่วมห้อง -->
+                    <div id="xo-lobby" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="bg-black/50 border border-pink-500/30 p-5 rounded-2xl space-y-3 text-center">
+                            <div class="text-3xl">🏠</div>
+                            <h3 class="font-bold text-pink-300 text-sm">สร้างห้องใหม่</h3>
+                            <p class="text-xs text-gray-400">เป็นโฮสต์สร้างห้องแล้วรับ Room ID เพื่อชวนเพื่อน</p>
+                            <button onclick="createXORoom()" class="w-full bg-pink-600 hover:bg-pink-500 text-white font-bold py-2.5 rounded-xl text-xs transition">✨ สร้างห้องเล่นเกม</button>
+                        </div>
+                        <div class="bg-black/50 border border-pink-500/30 p-5 rounded-2xl space-y-3 text-center">
+                            <div class="text-3xl">🔑</div>
+                            <h3 class="font-bold text-purple-300 text-sm">เข้าร่วมห้องเพื่อน</h3>
+                            <input id="xo-join-id" type="text" placeholder="กรอก ROOM ID ตัวอย่าง: 123456" class="w-full bg-black/80 border border-pink-500/40 rounded-xl px-3 py-2 text-xs text-center text-white focus:outline-none">
+                            <button onclick="joinXORoom()" class="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-2.5 rounded-xl text-xs transition">🚀 เข้าสู่ห้องเกม</button>
+                        </div>
+                    </div>
+
+                    <!-- หน้าจอรอผู้เล่น หรือ กระดานเกม -->
+                    <div id="xo-game-board-panel" class="hidden space-y-4">
+                        <div class="bg-black/60 border border-pink-500/40 p-4 rounded-2xl flex flex-col sm:flex-row justify-between items-center gap-3">
+                            <div>
+                                <span class="text-xs text-gray-400">รหัสห้อง (ROOM ID): </span>
+                                <span id="xo-current-room-id" class="text-base font-extrabold text-pink-300 tracking-wider">------</span>
+                            </div>
+                            <div id="xo-turn-status" class="text-xs font-bold text-yellow-300 animate-pulse">⏳ กำลังรอผู้เล่นอีกคนเข้ามา...</div>
+                            <button onclick="leaveXORoom()" class="bg-red-500/20 hover:bg-red-500/40 text-red-300 px-3 py-1.5 rounded-xl text-xs transition">❌ ออกจากห้อง</button>
+                        </div>
+
+                        <!-- กระดาน XO 3x3 -->
+                        <div class="grid grid-cols-3 gap-3 max-w-xs mx-auto my-6">
+                            <button onclick="makeXOMove(0)" id="xo-cell-0" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(1)" id="xo-cell-1" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(2)" id="xo-cell-2" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(3)" id="xo-cell-3" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(4)" id="xo-cell-4" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(5)" id="xo-cell-5" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(6)" id="xo-cell-6" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(7)" id="xo-cell-7" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                            <button onclick="makeXOMove(8)" id="xo-cell-8" class="h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition"></button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB SUPPORT -->
             <div id="tab-support" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 md:p-8 rounded-3xl neon-glow-card text-center space-y-4">
                     <div class="w-16 h-16 bg-pink-500/20 border border-pink-500/50 rounded-full flex items-center justify-center text-3xl mx-auto neon-glow-btn">💖</div>
@@ -385,7 +497,7 @@ main_content = """<!DOCTYPE html>
                 </div>
             </div>
 
-            <!-- TAB 3 -->
+            <!-- TAB STATS -->
             <div id="tab-stats" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 rounded-3xl neon-glow-card">
                     <h2 class="text-2xl font-extrabold neon-text mb-4" data-i18n="menu_stats">สถิติคะแนน</h2>
@@ -393,7 +505,7 @@ main_content = """<!DOCTYPE html>
                 </div>
             </div>
 
-            <!-- TAB 4: เมนูรับแลกรางวัล -->
+            <!-- TAB REDEEM -->
             <div id="tab-redeem" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 md:p-8 rounded-3xl neon-glow-card">
                     <h2 class="text-2xl font-extrabold neon-text mb-2" data-i18n="redeem_title">🎁 โซนรับแลกรางวัล (แลกเวลาใช้งาน)</h2>
@@ -460,7 +572,7 @@ main_content = """<!DOCTYPE html>
                 </div>
             </div>
 
-            <!-- TAB 5: ตั้งค่าโปรไฟล์และภาษา -->
+            <!-- TAB SETTINGS -->
             <div id="tab-settings" class="tab-content hidden space-y-6">
                 <div class="glass-panel p-6 rounded-3xl neon-glow-card space-y-4">
                     <h2 class="text-2xl font-extrabold neon-text mb-4" data-i18n="menu_settings">ตั้งค่าโปรไฟล์</h2>
@@ -525,7 +637,7 @@ main_content = """<!DOCTYPE html>
         </div>
     </div>
 
-    <!-- MODAL: สุ่มของ (GACHA) พร้อมระบบ GIF การ์ดระบบโหดแบบเต็มจอ (แสดง 15 วินาที พร้อมข้อความสีรุ้งด้านล่าง) -->
+    <!-- MODAL: สุ่มของ (GACHA) -->
     <div id="gacha-modal" class="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center p-4 hidden">
         <div id="gacha-menu" class="text-center space-y-4">
             <h3 class="text-2xl font-extrabold neon-text" data-i18n="act_gacha_title">📦 มินิเกมสุ่มการ์ดพิเศษ</h3>
@@ -537,13 +649,11 @@ main_content = """<!DOCTYPE html>
             <button onclick="closeGachaModal()" class="block mx-auto mt-4 text-xs text-gray-400" data-i18n="btn_close">ปิดหน้าต่าง</button>
         </div>
 
-        <!-- GIF โหลดเปิดการ์ดปกติ -->
         <div id="gacha-animation" class="hidden inset-0 absolute bg-black flex flex-col items-center justify-center z-50">
             <img src="https://media1.giphy.com/media/vt4UyTpxPLtytijrIQ/giphy.gif" class="w-full max-w-lg h-auto object-contain" alt="Gacha Anim">
             <p class="text-sm text-pink-300 mt-4 animate-pulse" data-i18n="gacha_loading">กำลังสุ่มเปิดการ์ด...</p>
         </div>
 
-        <!-- GIF เต็มจอสำหรับ "การ์ดระบบโหด" (แสดง 15 วินาที พร้อมข้อความสีรุ้งด้านล่าง) -->
         <div id="brutal-gif-overlay" class="hidden inset-0 absolute bg-black flex flex-col items-center justify-center z-50 p-4">
             <img src="https://media4.giphy.com/media/hG6lcWJqjUbz76NP3y/giphy.gif" class="w-full h-full object-cover absolute inset-0" alt="Brutal Card Anim">
             <div class="absolute bottom-10 z-20 text-center bg-black/80 px-6 py-4 rounded-2xl border border-pink-500/50 space-y-2">
@@ -563,20 +673,20 @@ main_content = """<!DOCTYPE html>
     </div>
 
     <script>
-        // พจนานุกรมแปลภาษา (ไทย, อังกฤษ, ญี่ปุ่น)
         const translations = {
             th: {
                 score_label: "แต้มสะสม",
                 playtime_label: "เวลาเล่น",
                 menu_home: "หน้าหลัก (Dashboard)",
                 menu_activities: "กิจกรรมทั้งหมด",
+                menu_xo: "เกม XO ออนไลน์",
                 menu_support: "สนับสนุนเรา",
                 menu_stats: "สถิติแต้ม",
                 menu_redeem: "รับแลกรางวัล",
                 menu_settings: "ตั้งค่าโปรไฟล์",
                 menu_logout: "🚪 ออกจากระบบ",
                 home_title: "ยินดีต้อนรับสู่ ZENOPHONE × RX Script",
-                home_desc: "เลือกทำภารกิจ เช็คอินรายวัน 120 ด่าน, ตอบคำถามสุดปั่น, ค้นหาของ, มินิเกมสุ่มของ และเมนูสนับสนุนเรา!",
+                home_desc: "เลือกทำภารกิจ เช็คอินรายวัน 120 ด่าน, ตอบคำถามสุดปั่น, ค้นหาของ, มินิเกมสุ่มของ และเกม XO ออนไลน์!",
                 stat_total_users: "สมาชิกทั้งหมดในระบบ",
                 stat_online_users: "กำลังออนไลน์ขณะนี้",
                 act_checkin_title: "เช็คอินรายวัน (120 ด่าน)",
@@ -619,13 +729,14 @@ main_content = """<!DOCTYPE html>
                 playtime_label: "Playtime",
                 menu_home: "Dashboard",
                 menu_activities: "All Activities",
+                menu_xo: "Online XO Game",
                 menu_support: "Support Us",
                 menu_stats: "Points Stats",
                 menu_redeem: "Redeem Rewards",
                 menu_settings: "Profile Settings",
                 menu_logout: "🚪 Logout",
                 home_title: "Welcome to ZENOPHONE × RX Script",
-                home_desc: "Choose missions, daily check-in (120 levels), trivia quiz, item search, and gacha minigames!",
+                home_desc: "Choose missions, daily check-in (120 levels), trivia quiz, item search, gacha minigames, and Online XO Game!",
                 stat_total_users: "Total System Users",
                 stat_online_users: "Online Right Now",
                 act_checkin_title: "Daily Check-in (120 Levels)",
@@ -668,13 +779,14 @@ main_content = """<!DOCTYPE html>
                 playtime_label: "プレイ時間",
                 menu_home: "ダッシュボード",
                 menu_activities: "アクティビティ一覧",
+                menu_xo: "オンラインXOゲーム",
                 menu_support: "開発者支援",
                 menu_stats: "ポイント統計",
                 menu_redeem: "報酬交換",
                 menu_settings: "プロフィール設定",
                 menu_logout: "🚪 ログアウト",
                 home_title: "ZENOPHONE × RX Script へようこそ",
-                home_desc: "デイリーチェックイン、クイズ、宝探し、ガチャミニゲームを楽しもう！",
+                home_desc: "デイリーチェックイン、クイズ、宝探し、ガチャミニゲーム、オンラインXOを楽しもう！",
                 stat_total_users: "総ユーザー数",
                 stat_online_users: "現在のオンライン数",
                 act_checkin_title: "デイリーチェックイン (120段階)",
@@ -813,6 +925,10 @@ main_content = """<!DOCTYPE html>
                 document.getElementById('tab-activities').classList.remove('hidden');
                 document.getElementById('btn-tab-activities').classList.add('bg-pink-600/30', 'border', 'border-pink-500/60', 'text-pink-200');
                 bgIdx = 1;
+            } else if (tabName === 'xo') {
+                document.getElementById('tab-xo').classList.remove('hidden');
+                document.getElementById('btn-tab-xo').classList.add('bg-pink-600/30', 'border', 'border-pink-500/60', 'text-pink-200');
+                bgIdx = 2;
             } else if (tabName === 'support') {
                 document.getElementById('tab-support').classList.remove('hidden');
                 document.getElementById('btn-tab-support').classList.add('bg-pink-600/30', 'border', 'border-pink-500/60', 'text-pink-200');
@@ -832,6 +948,130 @@ main_content = """<!DOCTYPE html>
             }
             updateBackground(bgIdx);
         }
+
+        // ==================== ระบบเกม XO ออนไลน์ ====================
+        let xoRoomId = null;
+        let xoPlayerSymbol = null;
+        let xoPollTimer = null;
+
+        async function createXORoom() {
+            let res = await fetch('/api/xo/create', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: currentUser.username })
+            });
+            let data = await res.json();
+            if(data.success) {
+                xoRoomId = data.roomId;
+                xoPlayerSymbol = 'X';
+                enterXOBoard();
+            }
+        }
+
+        async function joinXORoom() {
+            let inputId = document.getElementById('xo-join-id').value.trim();
+            if(!inputId) { alert('⚠️ กรุณากรอก ROOM ID'); return; }
+
+            let res = await fetch('/api/xo/join', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ roomId: inputId, username: currentUser.username })
+            });
+            let data = await res.json();
+            if(!data.success) {
+                alert('⚠️ ' + data.message);
+                return;
+            }
+            xoRoomId = inputId;
+            xoPlayerSymbol = 'O';
+            enterXOBoard();
+        }
+
+        function enterXOBoard() {
+            document.getElementById('xo-lobby').classList.add('hidden');
+            document.getElementById('xo-game-board-panel').classList.remove('hidden');
+            document.getElementById('xo-current-room-id').innerText = xoRoomId;
+
+            if(xoPollTimer) clearInterval(xoPollTimer);
+            xoPollTimer = setInterval(pollXOState, 1500);
+            pollXOState();
+        }
+
+        async function pollXOState() {
+            if(!xoRoomId) return;
+            try {
+                let res = await fetch(`/api/xo/state?roomId=${xoRoomId}`);
+                let data = await res.json();
+                if(!data.success) return;
+
+                const room = data.room;
+                // อัปเดตกระดาน
+                for(let i=0; i<9; i++) {
+                    let btn = document.getElementById(`xo-cell-${i}`);
+                    btn.innerText = room.board[i];
+                    if(room.board[i] === 'X') btn.className = "h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center text-pink-400";
+                    else if(room.board[i] === 'O') btn.className = "h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center text-purple-400";
+                    else btn.className = "h-24 bg-black/80 border-2 border-pink-500/40 rounded-2xl text-4xl font-extrabold flex items-center justify-center hover:bg-pink-950/40 transition";
+                }
+
+                // สถานะการเล่น
+                let statusEl = document.getElementById('xo-turn-status');
+                if(room.status === 'waiting') {
+                    statusEl.innerText = `⏳ รอผู้เล่นอีกคน... (คุณคือสัญลักษณ์ ${xoPlayerSymbol})`;
+                } else if(room.status === 'playing') {
+                    if(room.turn === xoPlayerSymbol) {
+                        statusEl.innerText = `✨ ตาของคุณเล่นแล้ว! (สัญลักษณ์ ${xoPlayerSymbol})`;
+                        statusEl.className = "text-xs font-bold text-green-400 animate-pulse";
+                    } else {
+                        statusEl.innerText = `⏳ ตาของคู่แข่งกำลังคิด... (สัญลักษณ์ ${xoPlayerSymbol})`;
+                        statusEl.className = "text-xs font-bold text-yellow-300";
+                    }
+                } else if(room.status === 'finished') {
+                    clearInterval(xoPollTimer);
+                    if(room.winner === 'draw') {
+                        statusEl.innerText = `🤝 เสมอกัน! ได้รับ +5 แต้ม`;
+                        statusEl.className = "text-xs font-bold text-blue-400";
+                        currentUser.score += 5;
+                    } else if(room.winner === xoPlayerSymbol) {
+                        statusEl.innerText = `🎉 คุณชนะแล้ว! ได้รับ +20 แต้ม!`;
+                        statusEl.className = "text-xs font-bold text-green-400";
+                        currentUser.score += 20;
+                    } else {
+                        statusEl.innerText = `❌ คุณแพ้แล้ว! ได้รับ +5 แต้มปลอบใจ`;
+                        statusEl.className = "text-xs font-bold text-red-400";
+                        currentUser.score += 5;
+                    }
+                    saveUserSession(); updateProfileUI();
+                }
+            } catch(e) {
+                console.log("XO State Error");
+            }
+        }
+
+        async function makeXOMove(idx) {
+            if(!xoRoomId || !xoPlayerSymbol) return;
+            let res = await fetch('/api/xo/move', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ roomId: xoRoomId, playerSymbol: xoPlayerSymbol, index: idx })
+            });
+            let data = await res.json();
+            if(data.success) {
+                pollXOState();
+            } else if(data.message) {
+                alert('⚠️ ' + data.message);
+            }
+        }
+
+        function leaveXORoom() {
+            if(xoPollTimer) clearInterval(xoPollTimer);
+            xoRoomId = null;
+            xoPlayerSymbol = null;
+            document.getElementById('xo-game-board-panel').classList.add('hidden');
+            document.getElementById('xo-lobby').classList.remove('hidden');
+        }
+
+        // =======================================================
 
         function redeemTime(timeStr, cost) {
             if (currentUser.score < cost) {
@@ -1092,6 +1332,20 @@ with open("index.html", "w", encoding="utf-8") as f:
 with open("main.html", "w", encoding="utf-8") as f:
     f.write(main_content)
 
+# ฟังก์ชันตรวจสอบผลเกม XO
+def check_xo_winner(board):
+    lines = [
+        [0, 1, 2], [3, 4, 5], [6, 7, 8], # แนวนอน
+        [0, 3, 6], [1, 4, 7], [2, 5, 8], # แนวตั้ง
+        [0, 4, 8], [2, 4, 6]             # แนวทแยง
+    ]
+    for a, b, c in lines:
+        if board[a] and board[a] == board[b] == board[c]:
+            return board[a]
+    if all(cell != "" for cell in board):
+        return "draw"
+    return None
+
 class MyHandler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         client_ip = self.client_address[0]
@@ -1103,7 +1357,9 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
         db["online_ips"] = {ip: t for ip, t in db["online_ips"].items() if current_time - t < 60}
         save_database(db)
 
-        if self.path == '/api/stats':
+        parsed_url = urllib.parse.urlparse(self.path)
+
+        if parsed_url.path == '/api/stats':
             self.send_response(200)
             self.send_header("Content-type", "application/json; charset=utf-8")
             self.end_headers()
@@ -1113,6 +1369,19 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
                 "onlineUsers": max(1, len(db.get("online_ips", {})))
             }
             self.wfile.write(json.dumps(stats_response, ensure_ascii=False).encode('utf-8'))
+            return
+
+        elif parsed_url.path == '/api/xo/state':
+            query = urllib.parse.parse_qs(parsed_url.query)
+            room_id = query.get('roomId', [''])[0]
+            self.send_response(200)
+            self.send_header("Content-type", "application/json; charset=utf-8")
+            self.end_headers()
+            
+            if room_id in XO_ROOMS:
+                self.wfile.write(json.dumps({"success": True, "room": XO_ROOMS[room_id]}).encode('utf-8'))
+            else:
+                self.wfile.write(json.dumps({"success": False, "message": "ไม่พบห้องนี้"}).encode('utf-8'))
             return
 
         super().do_GET()
@@ -1129,15 +1398,15 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
         users = db.setdefault("users", [])
 
         if self.path == '/api/register':
-            email = data.get('email')
-            if any(u.get('email') == email for u in users):
+            email = data.get('email', '').strip().lower()
+            if any(u.get('email', '').strip().lower() == email for u in users):
                 response = {"success": False, "message": "อีเมลนี้ถูกใช้งานแล้ว"}
             else:
                 new_user = {
-                    "username": data.get('username'),
+                    "username": data.get('username', '').strip(),
                     "email": email,
-                    "pass": data.get('pass'),
-                    "avatar": data.get('avatar'),
+                    "pass": data.get('pass', ''),
+                    "avatar": data.get('avatar', ''),
                     "language": "th",
                     "score": 0,
                     "playtime": 0,
@@ -1157,11 +1426,11 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(json.dumps(response, ensure_ascii=False).encode('utf-8'))
 
         elif self.path == '/api/login':
-            email = data.get('email')
-            password = data.get('pass')
+            email = data.get('email', '').strip().lower()
+            password = data.get('pass', '')
             found_user = None
             for u in users:
-                if u.get('email') == email and u.get('pass') == password:
+                if u.get('email', '').strip().lower() == email and u.get('pass', '') == password:
                     found_user = u
                     break
             
@@ -1175,13 +1444,105 @@ class MyHandler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(json.dumps(response, ensure_ascii=False).encode('utf-8'))
 
+        elif self.path == '/api/forgot-password':
+            email = data.get('email', '').strip().lower()
+            new_pass = data.get('newPass', '')
+            found = False
+            for u in users:
+                if u.get('email', '').strip().lower() == email:
+                    u['pass'] = new_pass
+                    found = True
+                    break
+            
+            if found:
+                save_database(db)
+                response = {"success": True, "message": "เปลี่ยนรหัสผ่านสำเร็จ! กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่"}
+            else:
+                response = {"success": False, "message": "ไม่พบอีเมลนี้ในระบบ กรุณาตรวจสอบอีกครั้ง"}
+
+            self.send_response(200)
+            self.send_header("Content-type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps(response, ensure_ascii=False).encode('utf-8'))
+
+        # ==================== XO GAME API ====================
+        elif self.path == '/api/xo/create':
+            room_id = ''.join(random.choices(string.digits, k=6))
+            XO_ROOMS[room_id] = {
+                "id": room_id,
+                "host": data.get('username'),
+                "guest": None,
+                "board": ["", "", "", "", "", "", "", "", ""],
+                "turn": "X",
+                "status": "waiting",
+                "winner": None
+            }
+            response = {"success": True, "roomId": room_id}
+            self.send_response(200)
+            self.send_header("Content-type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps(response, ensure_ascii=False).encode('utf-8'))
+
+        elif self.path == '/api/xo/join':
+            room_id = data.get('roomId')
+            if room_id in XO_ROOMS:
+                room = XO_ROOMS[room_id]
+                if room['status'] == 'waiting':
+                    room['guest'] = data.get('username')
+                    room['status'] = 'playing'
+                    response = {"success": True}
+                else:
+                    response = {"success": False, "message": "ห้องนี้เต็มแล้วหรือจบเกมไปแล้ว"}
+            else:
+                response = {"success": False, "message": "ไม่พบ ROOM ID นี้"}
+
+            self.send_response(200)
+            self.send_header("Content-type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps(response, ensure_ascii=False).encode('utf-8'))
+
+        elif self.path == '/api/xo/move':
+            room_id = data.get('roomId')
+            player_symbol = data.get('playerSymbol')
+            idx = data.get('index')
+
+            if room_id in XO_ROOMS:
+                room = XO_ROOMS[room_id]
+                if room['status'] == 'playing' and room['turn'] == player_symbol:
+                    if room['board'][idx] == "":
+                        room['board'][idx] = player_symbol
+                        winner = check_xo_winner(room['board'])
+                        if winner:
+                            room['status'] = 'finished'
+                            room['winner'] = winner
+                        else:
+                            room['turn'] = 'O' if player_symbol == 'X' else 'X'
+                        response = {"success": True}
+                    else:
+                        response = {"success": False, "message": "ช่องนี้มีคนกาแล้ว"}
+                else:
+                    response = {"success": False, "message": "ยังไม่ถึงตาคุณ หรือเกมสิ้นสุดแล้ว"}
+            else:
+                response = {"success": False, "message": "ไม่พบห้อง"}
+
+            self.send_response(200)
+            self.send_header("Content-type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps(response, ensure_ascii=False).encode('utf-8'))
+
         elif self.path == '/api/update':
-            email = data.get('email')
+            email = data.get('email', '').strip().lower()
+            updated = False
             for i, u in enumerate(users):
-                if u.get('email') == email:
+                if u.get('email', '').strip().lower() == email:
                     users[i] = data
                     save_database(db)
+                    updated = True
                     break
+            if not updated:
+                users.append(data)
+                save_database(db)
+                
             response = {"success": True}
             self.send_response(200)
             self.send_header("Content-type", "application/json; charset=utf-8")
